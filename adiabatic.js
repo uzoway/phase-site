@@ -234,12 +234,17 @@ function injectVideoPlayerStyles() {
   style.textContent = `
     [data-video-modal="video-wrap"] { overflow: hidden; background-color: #000; }
     [data-video-modal="video-wrap"].is-idle { cursor: none; }
-    [data-video-modal="video"] { display: block; width: 100%; height: 100%; object-fit: cover; }
+    [data-video-modal="video"] { position: absolute; inset: -1px; display: block; width: calc(100% + 2px); height: calc(100% + 2px); object-fit: cover; }
+    @media (orientation: landscape) and (max-height: 500px) {
+      .video-modal_container[data-video-modal="modal"] { --video-modal-width: min(100vw - 3rem, (100dvh - 4.5rem) * 16 / 9); padding: 3rem 1.5rem 1.5rem; }
+      .video-modal_video-wrap[data-video-modal="video-wrap"] { width: var(--video-modal-width); }
+      .video-modal_close-button[data-video-modal="close"] { top: 2.1rem; right: calc((100vw - var(--video-modal-width)) / 2 + 1rem); }
+    }
     [data-video-modal="video-wrap"]:fullscreen { width: 100%; height: 100%; max-width: none; aspect-ratio: auto; }
     [data-video-modal="video-wrap"]:fullscreen [data-video-modal="video"] { object-fit: contain; }
     [data-video-modal="video-wrap"]:-webkit-full-screen { width: 100%; height: 100%; max-width: none; aspect-ratio: auto; }
     [data-video-modal="video-wrap"]:-webkit-full-screen [data-video-modal="video"] { object-fit: contain; }
-    .video-player_poster { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; object-fit: cover; pointer-events: none; transition: opacity 0.4s; }
+    .video-player_poster { position: absolute; inset: -1px; z-index: 1; width: calc(100% + 2px); height: calc(100% + 2px); object-fit: cover; pointer-events: none; transition: opacity 0.4s; }
     .video-player_poster[data-hidden] { opacity: 0; }
     [data-video-modal="video-wrap"]:fullscreen .video-player_poster { object-fit: contain; }
     [data-video-modal="control"] { z-index: 2; }
