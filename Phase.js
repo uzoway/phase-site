@@ -1389,7 +1389,6 @@ function initTechSection() {
   const visualContainer = section.querySelector('[data-tech="read-lottie"]');
   if (!readDescription || !writeDescription || !visualContainer) return;
 
-  // Isolate the Read and Write elements inside the container
   const writeVisuals = visualContainer.querySelectorAll(".uc-write");
   const readVisuals = visualContainer.querySelectorAll(
     ".tech_vid-wrap:not(.uc-write) .tech_vid-embed, .tech_image:not(.uc-write), .tech_mid-line:not(.uc-write), .tech_top-row-line",
@@ -1405,13 +1404,24 @@ function initTechSection() {
     ? buildBackgroundOverlay(section, WRITE_GRADIENT)
     : null;
 
-  gsap.set([readDescription, writeDescription, readVisuals, writeVisuals], {
+  const readParts = [
+    readDescription,
+    section.querySelector('[data-tech="read-description-2"]'),
+  ].filter(Boolean);
+  const writeParts = [
+    writeDescription,
+    section.querySelector('[data-tech="write-description-2"]'),
+  ].filter(Boolean);
+  const descriptions = [...readParts, ...writeParts];
+  const STEP = 2.5;
+
+  gsap.set([...descriptions, readVisuals, writeVisuals], {
     willChange: "transform, opacity",
   });
 
   function resetToReadState() {
-    gsap.set(readDescription, { autoAlpha: 1, y: 0 });
-    gsap.set(writeDescription, { autoAlpha: 0, y: 20 });
+    gsap.set(descriptions, { autoAlpha: 0, y: 20 });
+    gsap.set(readParts[0], { autoAlpha: 1, y: 0 });
 
     gsap.set(visualContainer, { autoAlpha: 1 });
     gsap.set(readVisuals, { autoAlpha: 1 });
@@ -1423,23 +1433,17 @@ function initTechSection() {
     if (bgOverlay) gsap.set(bgOverlay, { autoAlpha: 0 });
   }
 
-  const mm = gsap.matchMedia();
-
-  mm.add("(min-width: 768px)", () => {
-    resetToReadState();
-
-    const totalDuration = 5;
-    const handoff = 2.25;
+  function buildTimeline(scrollTrigger) {
+    const handoff = readParts.length * STEP;
+    const total = descriptions.length * STEP;
 
     const tl = gsap.timeline({
       defaults: { ease: "none" },
       scrollTrigger: {
-        trigger: section,
-        start: "top top",
-        end: () => `+=${(totalDuration / 2) * 100}%`,
-        pin: true,
+        end: () => `+=${descriptions.length * 100}%`,
         scrub: 0.7,
         invalidateOnRefresh: true,
+        ...scrollTrigger,
       },
     });
 
@@ -1447,13 +1451,16 @@ function initTechSection() {
     tl.fromTo(
       progressBar,
       { scaleX: 0 },
-      { scaleX: 1, duration: totalDuration - handoff, immediateRender: false },
+      { scaleX: 1, duration: total - handoff, immediateRender: false },
       handoff,
     );
 
-    tl.to(readDescription, { autoAlpha: 0, y: -12, duration: 0.4 }, handoff);
+    descriptions.slice(1).forEach((next, i) => {
+      const at = (i + 1) * STEP;
+      tl.to(descriptions[i], { autoAlpha: 0, y: -12, duration: 0.4 }, at - 0.2);
+      tl.to(next, { autoAlpha: 1, y: 0, duration: 0.5 }, at + 0.1);
+    });
 
-    // Fade out specific Read visuals
     tl.to(readVisuals, { autoAlpha: 0, duration: 0.6 }, handoff);
     tl.to(readLabel, { autoAlpha: 0, duration: 0.15 }, handoff - 0.15);
 
@@ -1461,14 +1468,17 @@ function initTechSection() {
       tl.to(bgOverlay, { autoAlpha: 1, duration: 0.9 }, handoff - 0.1);
     }
 
-    // Fade in specific Write visuals
     tl.to(writeVisuals, { autoAlpha: 1, duration: 0.65 }, handoff + 0.15);
-    tl.to(
-      writeDescription,
-      { autoAlpha: 1, y: 0, duration: 0.5 },
-      handoff + 0.2,
-    );
     tl.to(writeLabel, { autoAlpha: 1, duration: 0.15 }, handoff);
+
+    return tl;
+  }
+
+  const mm = gsap.matchMedia();
+
+  mm.add("(min-width: 768px)", () => {
+    resetToReadState();
+    buildTimeline({ trigger: section, start: "top top", pin: true });
   });
 
   mm.add("(max-width: 767px)", () => {
@@ -1477,50 +1487,16 @@ function initTechSection() {
     const mobileTrigger = section.querySelector('[data-tech="mobile-trigger"]');
     if (!mobileTrigger) return;
 
-    const totalDuration = 5;
-    const handoff = 2.25;
-
-    const tl = gsap.timeline({
-      defaults: { ease: "none" },
-      scrollTrigger: {
-        trigger: mobileTrigger,
-        start: () => {
-          const rem = parseFloat(
-            getComputedStyle(document.documentElement).fontSize,
-          );
-
-          return `top ${rem * 2}px`;
-        },
-        end: () => `+=${(totalDuration / 2) * 100}%`,
-        pin: section,
-        scrub: 0.7,
-        invalidateOnRefresh: true,
+    buildTimeline({
+      trigger: mobileTrigger,
+      start: () => {
+        const rem = parseFloat(
+          getComputedStyle(document.documentElement).fontSize,
+        );
+        return `top ${rem * 2}px`;
       },
+      pin: section,
     });
-
-    tl.to(progressBar, { scaleX: 1, duration: handoff }, 0);
-    tl.fromTo(
-      progressBar,
-      { scaleX: 0 },
-      { scaleX: 1, duration: totalDuration - handoff, immediateRender: false },
-      handoff,
-    );
-
-    tl.to(readDescription, { autoAlpha: 0, y: -12, duration: 0.4 }, handoff);
-    tl.to(readVisuals, { autoAlpha: 0, duration: 0.6 }, handoff);
-    tl.to(readLabel, { autoAlpha: 0, duration: 0.15 }, handoff - 0.15);
-
-    if (bgOverlay) {
-      tl.to(bgOverlay, { autoAlpha: 1, duration: 0.9 }, handoff - 0.1);
-    }
-
-    tl.to(writeVisuals, { autoAlpha: 1, duration: 0.65 }, handoff + 0.15);
-    tl.to(
-      writeDescription,
-      { autoAlpha: 1, y: 0, duration: 0.5 },
-      handoff + 0.2,
-    );
-    tl.to(writeLabel, { autoAlpha: 1, duration: 0.15 }, handoff);
   });
 
   mm.add("(prefers-reduced-motion: reduce)", () => {
@@ -1575,7 +1551,26 @@ function buildBackgroundOverlay(section, gradient) {
 }
 
 /* -- TEAM MODAL ANIMATION -- */
+function shuffleTeamOrder() {
+  const list = document.querySelector(".team_block")?.closest(".w-dyn-items");
+  if (!list) return;
+  const items = Array.from(list.children);
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+  list.append(...items);
+}
+
+function isEmptyBinding(el) {
+  return (
+    !el || el.classList.contains("w-dyn-bind-empty") || !el.textContent.trim()
+  );
+}
+
 function initTeamModals() {
+  shuffleTeamOrder();
+
   const teamBlocks = document.querySelectorAll(".team_block");
   if (!teamBlocks.length) return;
 
@@ -1596,6 +1591,25 @@ function initTeamModals() {
     const nameEl = modal?.querySelector(".modal-name");
 
     if (!openBtn || !modal || !closeBtn || !innerCard) return;
+
+    if (isEmptyBinding(modal.querySelector(".modal-bio"))) {
+      openBtn.remove();
+      modal.remove();
+      return;
+    }
+
+    const linkedin = modal.querySelector('[data-team-modal="linkedin"]');
+    const linkedinHref = linkedin?.getAttribute("href")?.trim();
+    if (linkedin && (!linkedinHref || linkedinHref === "#")) {
+      linkedin.remove();
+    } else if (linkedin) {
+      linkedin.setAttribute("rel", "noopener noreferrer");
+      if (nameEl?.textContent?.trim())
+        linkedin.setAttribute(
+          "aria-label",
+          `${nameEl.textContent.trim()} on LinkedIn (opens in a new tab)`,
+        );
+    }
 
     const modalId = `team-modal-${index}`;
     const titleId = `team-modal-title-${index}`;
