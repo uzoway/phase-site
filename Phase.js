@@ -1420,7 +1420,7 @@ function initTechSection() {
   });
 
   function resetToReadState() {
-    gsap.set(descriptions, { autoAlpha: 0, y: 20 });
+    gsap.set(descriptions, { autoAlpha: 0, y: 12 });
     gsap.set(readParts[0], { autoAlpha: 1, y: 0 });
 
     gsap.set(visualContainer, { autoAlpha: 1 });
@@ -1441,35 +1441,65 @@ function initTechSection() {
       defaults: { ease: "none" },
       scrollTrigger: {
         end: () => `+=${descriptions.length * 100}%`,
-        scrub: 0.7,
+        scrub: 1,
         invalidateOnRefresh: true,
         ...scrollTrigger,
       },
     });
 
-    tl.to(progressBar, { scaleX: 1, duration: handoff }, 0);
-    tl.fromTo(
+    tl.to(progressBar, { scaleX: 1, duration: handoff - 0.6 }, 0);
+    tl.set(progressBar, { transformOrigin: "right center" }, handoff - 0.6);
+    tl.to(
       progressBar,
-      { scaleX: 0 },
-      { scaleX: 1, duration: total - handoff, immediateRender: false },
-      handoff,
+      { scaleX: 0, duration: 0.6, ease: "power2.inOut" },
+      handoff - 0.6,
     );
+    tl.set(progressBar, { transformOrigin: "left center" }, handoff);
+    tl.to(progressBar, { scaleX: 1, duration: total - handoff }, handoff);
 
     descriptions.slice(1).forEach((next, i) => {
       const at = (i + 1) * STEP;
-      tl.to(descriptions[i], { autoAlpha: 0, y: -12, duration: 0.4 }, at - 0.2);
-      tl.to(next, { autoAlpha: 1, y: 0, duration: 0.5 }, at + 0.1);
+      tl.to(
+        descriptions[i],
+        { autoAlpha: 0, y: -10, duration: 0.6, ease: "power1.in" },
+        at - 0.7,
+      );
+      tl.to(
+        next,
+        { autoAlpha: 1, y: 0, duration: 0.7, ease: "power2.out" },
+        at + 0.1,
+      );
     });
 
-    tl.to(readVisuals, { autoAlpha: 0, duration: 0.6 }, handoff);
-    tl.to(readLabel, { autoAlpha: 0, duration: 0.15 }, handoff - 0.15);
+    tl.to(
+      readLabel,
+      { autoAlpha: 0, duration: 0.5, ease: "power1.in" },
+      handoff - 0.6,
+    );
+    tl.to(
+      writeLabel,
+      { autoAlpha: 1, duration: 0.5, ease: "power1.out" },
+      handoff + 0.1,
+    );
+
+    tl.to(
+      readVisuals,
+      { autoAlpha: 0, duration: 0.8, ease: "power1.in" },
+      handoff - 0.8,
+    );
+    tl.to(
+      writeVisuals,
+      { autoAlpha: 1, duration: 0.9, ease: "power1.out" },
+      handoff + 0.05,
+    );
 
     if (bgOverlay) {
-      tl.to(bgOverlay, { autoAlpha: 1, duration: 0.9 }, handoff - 0.1);
+      tl.to(
+        bgOverlay,
+        { autoAlpha: 1, duration: 1.6, ease: "sine.inOut" },
+        handoff - 0.8,
+      );
     }
-
-    tl.to(writeVisuals, { autoAlpha: 1, duration: 0.65 }, handoff + 0.15);
-    tl.to(writeLabel, { autoAlpha: 1, duration: 0.15 }, handoff);
 
     return tl;
   }
