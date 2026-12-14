@@ -912,6 +912,18 @@ function initHeroMaps() {
       player.addEventListener("loadError", reject, { once: true });
     });
 
+  const showStill = (player, animationId, canvas) =>
+    whenLoaded(player)
+      .then(async () => {
+        if (player.activeAnimationId !== animationId) {
+          await player.loadAnimation(animationId);
+        }
+        reveal(canvas);
+      })
+      .catch((err) => {
+        console.error("[hero] Map background failed to load:", err);
+      });
+
   const markerRange = (player, name, fallback) => {
     const marker = player.markers().find((m) => m.name === name);
     if (!marker) return fallback;
@@ -984,7 +996,7 @@ function initHeroMaps() {
       stateMachineId: "interactive_sm",
     });
 
-    whenLoaded(still).then(() => reveal(canvases.beforeStill));
+    showStill(still, "map_bg", canvases.beforeStill);
 
     Promise.all([whenLoaded(bg), whenLoaded(ui)])
       .then(() => {
@@ -1029,7 +1041,7 @@ function initHeroMaps() {
       stateMachineId: `${id}_sm`,
     });
 
-    whenLoaded(still).then(() => reveal(canvases.afterStill));
+    showStill(still, `${id}_bg`, canvases.afterStill);
 
     whenLoaded(anim)
       .then(() => {
