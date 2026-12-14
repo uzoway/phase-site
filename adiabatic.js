@@ -3,7 +3,7 @@ const DOTLOTTIE_SRC =
 
 let dotLottiePromise;
 function loadDotLottie() {
-  dotLottiePromise ??= import(DOTLOTTIE_SRC).then((mod) => mod.DotLottie);
+  dotLottiePromise ??= import(DOTLOTTIE_SRC);
   return dotLottiePromise;
 }
 
@@ -150,6 +150,7 @@ function initPreloader() {
 
   let animationComplete = false;
   let windowLoaded = document.readyState === "complete";
+  let player = null;
 
   const tryExit = () => {
     if (!animationComplete || !windowLoaded || wrap.dataset.exited) return;
@@ -161,6 +162,7 @@ function initPreloader() {
       ease: "power2.out",
       onComplete: () => {
         wrap.style.display = "none";
+        player?.destroy();
         finishPreloader();
       },
     });
@@ -175,9 +177,10 @@ function initPreloader() {
   host.appendChild(canvas);
 
   loadDotLottie()
-    .then((DotLottie) => {
+    .then(({ DotLottieWorker }) => {
       const isMobile = window.matchMedia("(max-width: 990px)").matches;
-      const player = new DotLottie({
+      player = new DotLottieWorker({
+        workerId: "preloader",
         canvas,
         src: "https://cdn.prod.website-files.com/699d71efcffad5812bae11d5/6a3b99ed7c28d351bc014ecf_Loading%20Screen.json",
         autoplay: true,
@@ -796,9 +799,12 @@ function initHeroMaps() {
   const stillRender = { autoResize: true, devicePixelRatio: dpr };
   const motionRender = {
     autoResize: true,
+    freezeOnOffscreen: false,
     devicePixelRatio: mobile ? Math.min(dpr, 1.5) : dpr,
   };
 
+  const WORKER_ID = "hero-maps";
+  const FPS = 30;
   const COMP = { width: 830, height: 600 };
   const MOBILE_SCALE = 0.98;
   const DOTS = {
@@ -837,10 +843,16 @@ function initHeroMaps() {
     beforeReady: false,
     afterStarted: false,
     defaultOpened: false,
+    uiStarted: false,
+    uiReady: false,
     free: false,
+    modalOpen: false,
+    bgState: "",
     skippedAt: 0,
     touchTap: false,
+    pointer: null,
   };
+  const clock = { start: 0, pausedAt: 0 };
   const visible = { before: false, after: false };
   const intersecting = { before: false, after: false };
   const showing = { before: false, after: false };
@@ -848,9 +860,12 @@ function initHeroMaps() {
   let before = null;
   let after = null;
 
+  const scroller = document.createElement("div");
+  scroller.setAttribute("data-hero-map-scroller", "");
   const stage = document.createElement("div");
   stage.setAttribute("data-hero-map-stage", "");
-  beforeRoot.prepend(stage);
+  scroller.append(stage);
+  beforeRoot.prepend(scroller);
 
   const makeCanvas = (layer) => {
     const canvas = document.createElement("canvas");
@@ -891,13 +906,13 @@ function initHeroMaps() {
     return [start, end];
   };
 
-  const startMachine = (player, id) => {
-    player.stateMachineLoad(id);
-    player.stateMachineStart();
+  const startMachine = async (player) => {
+    await player.stateMachineStart();
+    await player.play();
   };
 
   const fetchFile = (src) =>
-    fetch(src).then((res) => {
+    fetch(src, { priority: "low" }).then((res) => {
       if (!res.ok) throw new Error(`${res.status} ${src}`);
       return res.arrayBuffer();
     });
@@ -907,53 +922,73 @@ function initHeroMaps() {
     state.created = true;
 
     Promise.all([loadDotLottie(), fetchFile(beforeSrc), fetchFile(afterSrc)])
-      .then(([DotLottie, beforeData, afterData]) => {
-        createBefore(DotLottie, beforeData);
-        createAfter(DotLottie, afterData);
+      .then(([{ DotLottieWorker }, beforeData, afterData]) => {
+        createBefore(DotLottieWorker, beforeData);
+        createAfter(DotLottieWorker, afterData);
       })
       .catch((err) => {
         console.error("[hero] Maps failed to load:", err);
       });
   }
 
-  function makePlayer(DotLottie, canvas, data, renderConfig) {
-    const player = new DotLottie({
+  function makePlayer(DotLottieWorker, options) {
+    const { key, canvas, data, still, animationId, stateMachineId } = options;
+    const player = new DotLottieWorker({
       canvas,
       data: data.slice(0),
       layout,
       autoplay: false,
-      renderConfig,
+      animationId,
+      stateMachineId,
+      workerId: WORKER_ID,
+      renderConfig: still ? stillRender : motionRender,
     });
-    players.push(player);
+    players.push({ player, key, still, frozen: false });
     return player;
   }
 
-  function createBefore(DotLottie, data) {
-    const still = makePlayer(
-      DotLottie,
-      canvases.beforeStill,
+  function createBefore(DotLottieWorker, data) {
+    const still = makePlayer(DotLottieWorker, {
+      key: "before",
+      canvas: canvases.beforeStill,
       data,
-      stillRender,
-    );
-    const bg = makePlayer(DotLottie, canvases.beforeBg, data, motionRender);
-    const ui = makePlayer(DotLottie, canvases.beforeUi, data, motionRender);
-
-    whenLoaded(still).then(() => {
-      still.loadAnimation("map_bg");
-      reveal(canvases.beforeStill);
+      still: true,
+      animationId: "map_bg",
     });
+    const bg = makePlayer(DotLottieWorker, {
+      key: "before",
+      canvas: canvases.beforeBg,
+      data,
+      animationId: mobile ? "map_mobile" : "map",
+      stateMachineId: mobile ? "map_mobile_sm" : "map_sm",
+    });
+    const ui = makePlayer(DotLottieWorker, {
+      key: "before",
+      canvas: canvases.beforeUi,
+      data,
+      animationId: "interactive",
+      stateMachineId: "interactive_sm",
+    });
+
+    whenLoaded(still).then(() => reveal(canvases.beforeStill));
 
     Promise.all([whenLoaded(bg), whenLoaded(ui)])
       .then(() => {
-        bg.loadAnimation(mobile ? "map_mobile" : "map");
-        ui.loadAnimation("interactive");
-
         const [readyFrame] = markerRange(bg, "ready", [mobile ? 503 : 291]);
         const [, introEnd] = markerRange(bg, "intro", [0, mobile ? 772 : 560]);
         before = { bg, ui, readyFrame, introEnd };
 
+        bg.addEventListener("stateMachineStateEntered", (e) => {
+          state.bgState = e.state;
+          if (e.state !== "loop") return;
+          markBeforeReady();
+          if (mobile) freeMobileMap();
+        });
         ui.addEventListener("stateMachineStateEntered", (e) => {
-          if (e.state === "idle" && !mobile) openDefault();
+          if (e.state !== "idle") return;
+          state.uiReady = true;
+          markBeforeReady();
+          if (!mobile) openDefault();
         });
 
         startBefore();
@@ -963,21 +998,29 @@ function initHeroMaps() {
       });
   }
 
-  function createAfter(DotLottie, data) {
+  function createAfter(DotLottieWorker, data) {
     const id = mobile ? "after_m" : "after";
-    const still = makePlayer(DotLottie, canvases.afterStill, data, stillRender);
-    const anim = makePlayer(DotLottie, canvases.afterAnim, data, motionRender);
-
-    whenLoaded(still).then(() => {
-      still.loadAnimation(`${id}_bg`);
-      reveal(canvases.afterStill);
+    const still = makePlayer(DotLottieWorker, {
+      key: "after",
+      canvas: canvases.afterStill,
+      data,
+      still: true,
+      animationId: `${id}_bg`,
     });
+    const anim = makePlayer(DotLottieWorker, {
+      key: "after",
+      canvas: canvases.afterAnim,
+      data,
+      animationId: id,
+      stateMachineId: `${id}_sm`,
+    });
+
+    whenLoaded(still).then(() => reveal(canvases.afterStill));
 
     whenLoaded(anim)
       .then(() => {
-        anim.loadAnimation(id);
         const [, introEnd] = markerRange(anim, "intro", [0, 253]);
-        after = { anim, machine: `${id}_sm`, introEnd };
+        after = { anim, introEnd };
         startAfter();
       })
       .catch(() => {
@@ -985,15 +1028,31 @@ function initHeroMaps() {
       });
   }
 
-  function watchBeforeReady() {
-    if (state.beforeReady) return;
-    const reached = before.bg.currentFrame >= before.readyFrame;
-    const inIntro = before.bg.stateMachineGetCurrentState() === "intro";
-    if (reached || !inIntro) {
-      markBeforeReady();
-      return;
+  const introFrame = () => {
+    const now = clock.pausedAt || performance.now();
+    return ((now - clock.start) / 1000) * FPS;
+  };
+
+  function syncFreeze() {
+    players.forEach((entry) => {
+      if (entry.still) return;
+      const frozen = state.modalOpen || !intersecting[entry.key];
+      if (frozen === entry.frozen) return;
+      entry.frozen = frozen;
+      if (frozen) {
+        entry.player.freeze();
+      } else {
+        entry.player.unfreeze();
+      }
+    });
+
+    const frozen = state.modalOpen || !intersecting.before;
+    if (frozen && !clock.pausedAt) {
+      clock.pausedAt = performance.now();
+    } else if (!frozen && clock.pausedAt) {
+      clock.start += performance.now() - clock.pausedAt;
+      clock.pausedAt = 0;
     }
-    requestAnimationFrame(watchBeforeReady);
   }
 
   function markBeforeReady() {
@@ -1002,31 +1061,35 @@ function initHeroMaps() {
     startAfter();
   }
 
-  function startUi() {
-    startMachine(before.ui, "interactive_sm");
+  async function startUi() {
+    if (state.uiStarted) return;
+    state.uiStarted = true;
+    await startMachine(before.ui);
     reveal(canvases.beforeUi);
   }
 
-  function startBefore() {
+  async function startBefore() {
     if (state.beforeStarted || !before) return;
     if (!state.preloaderDone || !visible.before) return;
     state.beforeStarted = true;
-    reveal(canvases.beforeBg);
 
     if (prefersReducedMotion) {
-      before.bg.setFrame(before.introEnd - 1);
+      await before.bg.setFrame(before.introEnd - 1);
+      reveal(canvases.beforeBg);
       if (mobile) {
         freeMobileMap();
       } else {
-        startUi();
+        await startUi();
         before.ui.stateMachineSetBooleanInput("ready", true);
       }
       markBeforeReady();
       return;
     }
 
-    startMachine(before.bg, mobile ? "map_mobile_sm" : "map_sm");
-    watchBeforeReady();
+    state.bgState = "intro";
+    clock.start = performance.now();
+    await startMachine(before.bg);
+    reveal(canvases.beforeBg);
     if (mobile) {
       followCamera();
     } else {
@@ -1034,7 +1097,7 @@ function initHeroMaps() {
     }
   }
 
-  function startAfter() {
+  async function startAfter() {
     if (state.afterStarted || !after) return;
     if (!state.preloaderDone || !visible.after) return;
     const beforeInIntro = state.beforeStarted && !state.beforeReady;
@@ -1042,20 +1105,18 @@ function initHeroMaps() {
     state.afterStarted = true;
 
     if (prefersReducedMotion) {
-      after.anim.setFrame(after.introEnd - 1);
+      await after.anim.setFrame(after.introEnd - 1);
     } else {
-      startMachine(after.anim, after.machine);
+      await startMachine(after.anim);
     }
     reveal(canvases.afterAnim);
   }
 
   function openDefault() {
-    if (state.defaultOpened || !before) return;
+    if (state.defaultOpened) return;
     state.defaultOpened = true;
-    const hovering = [1, 2, 3, 4, 5].some((n) =>
-      before.ui.stateMachineGetBooleanInput(`hover${n}`),
-    );
-    if (!hovering) open(DEFAULT_DOT);
+    const hovered = state.pointer && dotAt(...state.pointer, HIT_RADIUS);
+    if (!hovered) open(DEFAULT_DOT);
   }
 
   function open(n) {
@@ -1065,12 +1126,12 @@ function initHeroMaps() {
     if (!mobile || !n) return;
 
     const [x0, x1] = BOXES[n].map((v) => v * MOBILE_SCALE);
-    const width = beforeRoot.clientWidth;
-    const current = beforeRoot.scrollLeft;
+    const width = scroller.clientWidth;
+    const current = scroller.scrollLeft;
     let left = Math.max(current, x1 + 12 - width);
     left = Math.min(left, x0 - 12);
     if (Math.abs(left - current) > 1) {
-      beforeRoot.scrollTo({
+      scroller.scrollTo({
         left,
         behavior: prefersReducedMotion ? "auto" : "smooth",
       });
@@ -1084,9 +1145,21 @@ function initHeroMaps() {
     return hit ? Number(hit) : 0;
   }
 
-  const maxScroll = () => stage.offsetWidth - beforeRoot.clientWidth;
+  function compPoint(e) {
+    const rect = canvases.beforeUi.getBoundingClientRect();
+    const scale = Math.max(rect.width / COMP.width, rect.height / COMP.height);
+    const offsetX = (rect.width - COMP.width * scale) / 2;
+    const offsetY = (rect.height - COMP.height * scale) / 2;
+    return {
+      x: (e.clientX - rect.left - offsetX) / scale,
+      y: (e.clientY - rect.top - offsetY) / scale,
+      scale,
+    };
+  }
+
+  const maxScroll = () => stage.offsetWidth - scroller.clientWidth;
   const cameraAt = {
-    gulf: () => DOTS[1][0] * MOBILE_SCALE - beforeRoot.clientWidth / 2,
+    gulf: () => DOTS[1][0] * MOBILE_SCALE - scroller.clientWidth / 2,
     left: () => 0,
     right: maxScroll,
     end: () => DOTS[DEFAULT_DOT][0] * MOBILE_SCALE - 66,
@@ -1113,9 +1186,9 @@ function initHeroMaps() {
   }
 
   function followCamera() {
-    const frame = before.bg.currentFrame;
-    const inIntro = before.bg.stateMachineGetCurrentState() === "intro";
-    if (frame < MOBILE_INTRO_END && inIntro) {
+    if (state.free) return;
+    const frame = introFrame();
+    if (frame < MOBILE_INTRO_END && state.bgState === "intro") {
       stage.style.transform = `translateX(${-camera(frame)}px)`;
       requestAnimationFrame(followCamera);
       return;
@@ -1123,24 +1196,60 @@ function initHeroMaps() {
     freeMobileMap();
   }
 
-  function freeMobileMap() {
-    stage.style.transform = "";
-    beforeRoot.scrollLeft = cameraAt.end();
+  async function freeMobileMap() {
+    if (state.free) return;
     state.free = true;
+    stage.style.transform = "";
+    scroller.scrollLeft = cameraAt.end();
     beforeRoot.classList.add("is-free");
-    startUi();
+    updateScrollbar();
+    markBeforeReady();
+    await startUi();
     before.ui.stateMachineSetBooleanInput("ready", true);
     open(DEFAULT_DOT);
   }
 
+  let thumb = null;
+  let scrollFrame = 0;
+
+  function updateScrollbar() {
+    scrollFrame = 0;
+    if (!thumb) return;
+    const track = thumb.parentElement.clientWidth;
+    const range = scroller.scrollWidth - scroller.clientWidth;
+    const size = (scroller.clientWidth / scroller.scrollWidth) * track;
+    const progress = range > 0 ? scroller.scrollLeft / range : 0;
+    thumb.style.width = `${size}px`;
+    thumb.style.transform = `translateX(${progress * (track - size)}px)`;
+  }
+
   if (mobile) {
+    const bar = document.createElement("div");
+    bar.setAttribute("data-hero-map-scrollbar", "");
+    bar.setAttribute("aria-hidden", "true");
+    thumb = document.createElement("div");
+    thumb.setAttribute("data-hero-map-thumb", "");
+    bar.append(thumb);
+    beforeRoot.append(bar);
+
+    scroller.addEventListener(
+      "scroll",
+      () => {
+        scrollFrame ||= requestAnimationFrame(updateScrollbar);
+      },
+      { passive: true },
+    );
+
     centreStage();
-    window.addEventListener("resize", centreStage);
+    window.addEventListener("resize", () => {
+      centreStage();
+      updateScrollbar();
+    });
     stage.style.transform = `translateX(${-cameraAt.gulf()}px)`;
 
     beforeRoot.addEventListener("pointerdown", () => {
       if (state.free || state.skippedAt || !state.beforeStarted) return;
-      if (before.bg.stateMachineGetCurrentState() !== "intro") return;
+      if (state.bgState !== "intro") return;
       state.skippedAt = performance.now();
       before.bg.stateMachineSetBooleanInput("skip", true);
     });
@@ -1153,6 +1262,15 @@ function initHeroMaps() {
       open(dotAt(x, y, HIT_RADIUS));
     });
   } else {
+    beforeRoot.addEventListener("pointermove", (e) => {
+      if (e.pointerType !== "mouse") return;
+      const { x, y } = compPoint(e);
+      state.pointer = [x, y];
+    });
+    beforeRoot.addEventListener("pointerleave", () => {
+      state.pointer = null;
+    });
+
     beforeRoot.addEventListener(
       "pointerdown",
       (e) => {
@@ -1184,17 +1302,8 @@ function initHeroMaps() {
       (e) => {
         if (!state.touchTap) return;
         e.stopPropagation();
-        if (!before || !before.ui.stateMachineGetBooleanInput("ready")) return;
-
-        const rect = canvases.beforeUi.getBoundingClientRect();
-        const scale = Math.max(
-          rect.width / COMP.width,
-          rect.height / COMP.height,
-        );
-        const offsetX = (rect.width - COMP.width * scale) / 2;
-        const offsetY = (rect.height - COMP.height * scale) / 2;
-        const x = (e.clientX - rect.left - offsetX) / scale;
-        const y = (e.clientY - rect.top - offsetY) / scale;
+        if (!before || !state.uiReady) return;
+        const { x, y, scale } = compPoint(e);
         open(dotAt(x, y, HIT_RADIUS / Math.min(scale, 1)));
       },
       true,
@@ -1221,6 +1330,7 @@ function initHeroMaps() {
         showing[key] = entry.intersectionRatio >= 0.35;
         if (showing[key]) visible[key] = true;
       });
+      syncFreeze();
       startBefore();
       startAfter();
     },
@@ -1242,14 +1352,16 @@ function initHeroMaps() {
   }
 
   document.addEventListener("videoModalState", (e) => {
-    players.forEach((player) => {
-      if (e.detail?.isOpen) {
-        player.freeze();
-        return;
-      }
-      const key = beforeRoot.contains(player.canvas) ? "before" : "after";
-      if (intersecting[key]) player.unfreeze();
-    });
+    state.modalOpen = Boolean(e.detail?.isOpen);
+    syncFreeze();
+  });
+}
+
+/* -- Current year -- */
+function initCurrentYear() {
+  const year = String(new Date().getFullYear());
+  document.querySelectorAll("[data-current-year]").forEach((el) => {
+    el.textContent = el.textContent.replace(/\b(19|20)\d{2}\b/, year);
   });
 }
 
@@ -1312,6 +1424,7 @@ function initLegalTocOffset() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  initCurrentYear();
   initFooterHeight();
   initClipboardInteraction();
   initPreloader();
