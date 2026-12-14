@@ -359,14 +359,27 @@ function initVideoModal() {
   if (!trigger || !modal || !video || !videoWrap) return;
 
   injectVideoPlayerStyles();
-  const posterSrc = video.getAttribute("poster");
+  const posterSrc =
+    video.getAttribute("data-poster") || video.getAttribute("poster");
   const poster = document.createElement("img");
   poster.className = "video-player_poster";
   poster.alt = "";
+  poster.decoding = "async";
   poster.setAttribute("aria-hidden", "true");
+  const loadPoster = () => {
+    if (posterSrc && !poster.getAttribute("src")) poster.src = posterSrc;
+  };
   if (posterSrc) {
-    poster.src = posterSrc;
     videoWrap.appendChild(poster);
+    ["pointerenter", "focus", "touchstart"].forEach((type) =>
+      trigger.addEventListener(type, loadPoster, { once: true, passive: true }),
+    );
+    const loadWhenIdle = () =>
+      "requestIdleCallback" in window
+        ? requestIdleCallback(loadPoster, { timeout: 3000 })
+        : setTimeout(loadPoster, 1500);
+    if (document.readyState === "complete") loadWhenIdle();
+    else window.addEventListener("load", loadWhenIdle, { once: true });
   }
   const bar = createVideoBar();
   videoWrap.appendChild(bar);
@@ -705,6 +718,7 @@ function initVideoModal() {
   };
 
   const openModal = () => {
+    loadPoster();
     if (isClosing) finishClose();
     lockScroll();
     trigger.setAttribute("aria-expanded", "true");
