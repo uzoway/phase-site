@@ -777,345 +777,480 @@ function initVideoModal() {
   });
 }
 
-/* -- Hero before/after -- */
-function initHeroAnimation() {
-  const lottieWrap = document.querySelector('[data-hero-lottie="lottie"]');
-  const beforeText = document.querySelector('[data-hero-lottie="before-text"]');
-  const afterText = document.querySelector('[data-hero-lottie="after-text"]');
-  const textWrap = beforeText?.parentElement;
+/* -- Hero maps -- */
+function initHeroMaps() {
+  const beforeRoot = document.querySelector('[data-hero-map="before"]');
+  const afterRoot = document.querySelector('[data-hero-map="after"]');
+  if (!beforeRoot || !afterRoot) return;
 
-  const makeState = (name) => {
-    const host = document.querySelector(`[data-hero-lottie="${name}"]`);
-    return {
-      host,
-      src: host?.getAttribute(`data-lottie-${name}-src`),
-      text: name === "before" ? beforeText : afterText,
-      buttons: [
-        ...document.querySelectorAll(`[data-hero-lottie="${name}-button"]`),
-      ],
-      words: [],
-      player: null,
-      stillProgress: name === "before" ? 0.75 : 0.9,
-    };
-  };
-
-  const before = makeState("before");
-  const after = makeState("after");
-  const other = (state) => (state === before ? after : before);
-
-  if (
-    !lottieWrap ||
-    !textWrap ||
-    !before.host ||
-    !after.host ||
-    !before.text ||
-    !after.text ||
-    !before.buttons.length ||
-    !after.buttons.length
-  ) {
+  const beforeSrc = beforeRoot.getAttribute("data-hero-map-src");
+  const afterSrc = afterRoot.getAttribute("data-hero-map-src");
+  if (!beforeSrc || !afterSrc) {
+    console.error("[hero] Missing map src attributes");
     return;
   }
 
-  if (!before.src || !after.src) {
-    console.error("[hero] Missing lottie src attributes");
-    return;
-  }
-
-  const CROSSFADE_DURATION = 0.4;
-  const LOTTIE_SPEED = 0.8;
-
-  const TEXT = {
-    outDuration: 0.25,
-    wordDuration: 0.5,
-    wordStagger: 0.09,
+  const mobile = window.matchMedia("(max-width: 767px)").matches;
+  const dpr = window.devicePixelRatio || 1;
+  const layout = { fit: "cover", align: [0.5, 0.5] };
+  const stillRender = { autoResize: true, devicePixelRatio: dpr };
+  const motionRender = {
+    autoResize: true,
+    devicePixelRatio: mobile ? Math.min(dpr, 1.5) : dpr,
   };
 
-  let current = before;
-  let textTimeline = null;
-  let textDone = false;
-  let crossfade = null;
-  let preloaderDone = !document.documentElement.classList.contains("is-loading");
-
-  const navs = [
-    ...new Set(
-      [...before.buttons, ...after.buttons].map((button) => button.parentElement),
-    ),
+  const COMP = { width: 830, height: 600 };
+  const MOBILE_SCALE = 0.98;
+  const DOTS = {
+    1: [557, 287],
+    2: [746, 290],
+    3: [640, 350],
+    4: [209, 255],
+    5: [85, 276],
+  };
+  const BOXES = {
+    1: [553, 752],
+    2: [534, 749],
+    3: [403, 644],
+    4: [203, 466],
+    5: [80, 318],
+  };
+  const DEFAULT_DOT = 4;
+  const HIT_RADIUS = 30;
+  const MOBILE_INTRO_END = 503;
+  const CAMERA = [
+    [0, "gulf"],
+    [29, "gulf"],
+    [100, "right"],
+    [135, "right"],
+    [180, "left"],
+    [287, "left"],
+    [332, "right"],
+    [417, "right"],
+    [503, "end"],
   ];
 
-  setupText();
-  setupAccessibility();
-  setActive(before, true);
+  const state = {
+    preloaderDone: !document.documentElement.classList.contains("is-loading"),
+    created: false,
+    beforeStarted: false,
+    beforeReady: false,
+    afterStarted: false,
+    defaultOpened: false,
+    free: false,
+    skippedAt: 0,
+    touchTap: false,
+  };
+  const visible = { before: false, after: false };
+  const intersecting = { before: false, after: false };
+  const showing = { before: false, after: false };
+  const players = [];
+  let before = null;
+  let after = null;
 
-  gsap.set(before.host, { opacity: 1 });
-  gsap.set(after.host, { opacity: 0 });
+  const stage = document.createElement("div");
+  stage.setAttribute("data-hero-map-stage", "");
+  beforeRoot.prepend(stage);
 
-  loadPlayers();
-  observeSizes();
+  const makeCanvas = (layer) => {
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("data-hero-map-layer", layer);
+    canvas.setAttribute("aria-hidden", "true");
+    canvas.style.visibility = "hidden";
+    return canvas;
+  };
 
-  if (preloaderDone) {
-    revealText(before);
+  const canvases = {
+    beforeStill: makeCanvas("still"),
+    beforeBg: makeCanvas("bg"),
+    beforeUi: makeCanvas("ui"),
+    afterStill: makeCanvas("still"),
+    afterAnim: makeCanvas("anim"),
+  };
+  stage.append(canvases.beforeStill, canvases.beforeBg, canvases.beforeUi);
+  afterRoot.prepend(canvases.afterStill, canvases.afterAnim);
+
+  const reveal = (canvas) => {
+    requestAnimationFrame(() => {
+      canvas.style.visibility = "";
+    });
+  };
+
+  const whenLoaded = (player) =>
+    new Promise((resolve, reject) => {
+      if (player.isLoaded) return resolve();
+      player.addEventListener("load", resolve, { once: true });
+      player.addEventListener("loadError", reject, { once: true });
+    });
+
+  const markerRange = (player, name, fallback) => {
+    const marker = player.markers().find((m) => m.name === name);
+    if (!marker) return fallback;
+    const start = marker.start ?? marker.time;
+    const end = marker.end ?? marker.time + marker.duration;
+    return [start, end];
+  };
+
+  const startMachine = (player, id) => {
+    player.stateMachineLoad(id);
+    player.stateMachineStart();
+  };
+
+  const fetchFile = (src) =>
+    fetch(src).then((res) => {
+      if (!res.ok) throw new Error(`${res.status} ${src}`);
+      return res.arrayBuffer();
+    });
+
+  function create() {
+    if (state.created) return;
+    state.created = true;
+
+    Promise.all([loadDotLottie(), fetchFile(beforeSrc), fetchFile(afterSrc)])
+      .then(([DotLottie, beforeData, afterData]) => {
+        createBefore(DotLottie, beforeData);
+        createAfter(DotLottie, afterData);
+      })
+      .catch((err) => {
+        console.error("[hero] Maps failed to load:", err);
+      });
+  }
+
+  function makePlayer(DotLottie, canvas, data, renderConfig) {
+    const player = new DotLottie({
+      canvas,
+      data: data.slice(0),
+      layout,
+      autoplay: false,
+      renderConfig,
+    });
+    players.push(player);
+    return player;
+  }
+
+  function createBefore(DotLottie, data) {
+    const still = makePlayer(
+      DotLottie,
+      canvases.beforeStill,
+      data,
+      stillRender,
+    );
+    const bg = makePlayer(DotLottie, canvases.beforeBg, data, motionRender);
+    const ui = makePlayer(DotLottie, canvases.beforeUi, data, motionRender);
+
+    whenLoaded(still).then(() => {
+      still.loadAnimation("map_bg");
+      reveal(canvases.beforeStill);
+    });
+
+    Promise.all([whenLoaded(bg), whenLoaded(ui)])
+      .then(() => {
+        bg.loadAnimation(mobile ? "map_mobile" : "map");
+        ui.loadAnimation("interactive");
+
+        const [readyFrame] = markerRange(bg, "ready", [mobile ? 503 : 291]);
+        const [, introEnd] = markerRange(bg, "intro", [0, mobile ? 772 : 560]);
+        before = { bg, ui, readyFrame, introEnd };
+
+        ui.addEventListener("stateMachineStateEntered", (e) => {
+          if (e.state === "idle" && !mobile) openDefault();
+        });
+
+        startBefore();
+      })
+      .catch(() => {
+        console.error("[hero] Before map failed to load:", beforeSrc);
+      });
+  }
+
+  function createAfter(DotLottie, data) {
+    const id = mobile ? "after_m" : "after";
+    const still = makePlayer(DotLottie, canvases.afterStill, data, stillRender);
+    const anim = makePlayer(DotLottie, canvases.afterAnim, data, motionRender);
+
+    whenLoaded(still).then(() => {
+      still.loadAnimation(`${id}_bg`);
+      reveal(canvases.afterStill);
+    });
+
+    whenLoaded(anim)
+      .then(() => {
+        anim.loadAnimation(id);
+        const [, introEnd] = markerRange(anim, "intro", [0, 253]);
+        after = { anim, machine: `${id}_sm`, introEnd };
+        startAfter();
+      })
+      .catch(() => {
+        console.error("[hero] After map failed to load:", afterSrc);
+      });
+  }
+
+  function watchBeforeReady() {
+    if (state.beforeReady) return;
+    const reached = before.bg.currentFrame >= before.readyFrame;
+    const inIntro = before.bg.stateMachineGetCurrentState() === "intro";
+    if (reached || !inIntro) {
+      markBeforeReady();
+      return;
+    }
+    requestAnimationFrame(watchBeforeReady);
+  }
+
+  function markBeforeReady() {
+    if (state.beforeReady) return;
+    state.beforeReady = true;
+    startAfter();
+  }
+
+  function startUi() {
+    startMachine(before.ui, "interactive_sm");
+    reveal(canvases.beforeUi);
+  }
+
+  function startBefore() {
+    if (state.beforeStarted || !before) return;
+    if (!state.preloaderDone || !visible.before) return;
+    state.beforeStarted = true;
+    reveal(canvases.beforeBg);
+
+    if (prefersReducedMotion) {
+      before.bg.setFrame(before.introEnd - 1);
+      if (mobile) {
+        freeMobileMap();
+      } else {
+        startUi();
+        before.ui.stateMachineSetBooleanInput("ready", true);
+      }
+      markBeforeReady();
+      return;
+    }
+
+    startMachine(before.bg, mobile ? "map_mobile_sm" : "map_sm");
+    watchBeforeReady();
+    if (mobile) {
+      followCamera();
+    } else {
+      startUi();
+    }
+  }
+
+  function startAfter() {
+    if (state.afterStarted || !after) return;
+    if (!state.preloaderDone || !visible.after) return;
+    const beforeInIntro = state.beforeStarted && !state.beforeReady;
+    if (beforeInIntro && showing.before) return;
+    state.afterStarted = true;
+
+    if (prefersReducedMotion) {
+      after.anim.setFrame(after.introEnd - 1);
+    } else {
+      startMachine(after.anim, after.machine);
+    }
+    reveal(canvases.afterAnim);
+  }
+
+  function openDefault() {
+    if (state.defaultOpened || !before) return;
+    state.defaultOpened = true;
+    const hovering = [1, 2, 3, 4, 5].some((n) =>
+      before.ui.stateMachineGetBooleanInput(`hover${n}`),
+    );
+    if (!hovering) open(DEFAULT_DOT);
+  }
+
+  function open(n) {
+    [1, 2, 3, 4, 5].forEach((m) => {
+      before.ui.stateMachineSetBooleanInput(`hover${m}`, m === n);
+    });
+    if (!mobile || !n) return;
+
+    const [x0, x1] = BOXES[n].map((v) => v * MOBILE_SCALE);
+    const width = beforeRoot.clientWidth;
+    const current = beforeRoot.scrollLeft;
+    let left = Math.max(current, x1 + 12 - width);
+    left = Math.min(left, x0 - 12);
+    if (Math.abs(left - current) > 1) {
+      beforeRoot.scrollTo({
+        left,
+        behavior: prefersReducedMotion ? "auto" : "smooth",
+      });
+    }
+  }
+
+  function dotAt(x, y, radius) {
+    const hit = Object.keys(DOTS).find(
+      (n) => Math.hypot(DOTS[n][0] - x, DOTS[n][1] - y) <= radius,
+    );
+    return hit ? Number(hit) : 0;
+  }
+
+  const maxScroll = () => stage.offsetWidth - beforeRoot.clientWidth;
+  const cameraAt = {
+    gulf: () => DOTS[1][0] * MOBILE_SCALE - beforeRoot.clientWidth / 2,
+    left: () => 0,
+    right: maxScroll,
+    end: () => DOTS[DEFAULT_DOT][0] * MOBILE_SCALE - 66,
+  };
+  const ease = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
+
+  function camera(frame) {
+    for (let i = 1; i < CAMERA.length; i++) {
+      const [f0, a] = CAMERA[i - 1];
+      const [f1, b] = CAMERA[i];
+      if (frame <= f1) {
+        const x0 = cameraAt[a]();
+        const x1 = cameraAt[b]();
+        const t = Math.max(0, (frame - f0) / (f1 - f0));
+        return x0 + (x1 - x0) * ease(t);
+      }
+    }
+    return cameraAt.end();
+  }
+
+  function centreStage() {
+    const offset = (beforeRoot.clientHeight - stage.offsetHeight) / 2;
+    stage.style.top = `${Math.min(0, offset)}px`;
+  }
+
+  function followCamera() {
+    const frame = before.bg.currentFrame;
+    const inIntro = before.bg.stateMachineGetCurrentState() === "intro";
+    if (frame < MOBILE_INTRO_END && inIntro) {
+      stage.style.transform = `translateX(${-camera(frame)}px)`;
+      requestAnimationFrame(followCamera);
+      return;
+    }
+    freeMobileMap();
+  }
+
+  function freeMobileMap() {
+    stage.style.transform = "";
+    beforeRoot.scrollLeft = cameraAt.end();
+    state.free = true;
+    beforeRoot.classList.add("is-free");
+    startUi();
+    before.ui.stateMachineSetBooleanInput("ready", true);
+    open(DEFAULT_DOT);
+  }
+
+  if (mobile) {
+    centreStage();
+    window.addEventListener("resize", centreStage);
+    stage.style.transform = `translateX(${-cameraAt.gulf()}px)`;
+
+    beforeRoot.addEventListener("pointerdown", () => {
+      if (state.free || state.skippedAt || !state.beforeStarted) return;
+      if (before.bg.stateMachineGetCurrentState() !== "intro") return;
+      state.skippedAt = performance.now();
+      before.bg.stateMachineSetBooleanInput("skip", true);
+    });
+
+    stage.addEventListener("click", (e) => {
+      if (!state.free || performance.now() - state.skippedAt < 600) return;
+      const rect = stage.getBoundingClientRect();
+      const x = (e.clientX - rect.left) / MOBILE_SCALE;
+      const y = (e.clientY - rect.top) / MOBILE_SCALE;
+      open(dotAt(x, y, HIT_RADIUS));
+    });
   } else {
+    beforeRoot.addEventListener(
+      "pointerdown",
+      (e) => {
+        state.touchTap = e.pointerType !== "mouse";
+      },
+      true,
+    );
+
+    [
+      "pointerdown",
+      "pointerup",
+      "pointermove",
+      "pointerenter",
+      "pointerleave",
+      "pointerover",
+      "pointerout",
+    ].forEach((type) => {
+      beforeRoot.addEventListener(
+        type,
+        (e) => {
+          if (e.pointerType !== "mouse") e.stopPropagation();
+        },
+        true,
+      );
+    });
+
+    beforeRoot.addEventListener(
+      "click",
+      (e) => {
+        if (!state.touchTap) return;
+        e.stopPropagation();
+        if (!before || !before.ui.stateMachineGetBooleanInput("ready")) return;
+
+        const rect = canvases.beforeUi.getBoundingClientRect();
+        const scale = Math.max(
+          rect.width / COMP.width,
+          rect.height / COMP.height,
+        );
+        const offsetX = (rect.width - COMP.width * scale) / 2;
+        const offsetY = (rect.height - COMP.height * scale) / 2;
+        const x = (e.clientX - rect.left - offsetX) / scale;
+        const y = (e.clientY - rect.top - offsetY) / scale;
+        open(dotAt(x, y, HIT_RADIUS / Math.min(scale, 1)));
+      },
+      true,
+    );
+  }
+
+  const nearObserver = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        create();
+        nearObserver.disconnect();
+      }
+    },
+    { rootMargin: "50% 0px" },
+  );
+  nearObserver.observe(beforeRoot);
+  nearObserver.observe(afterRoot);
+
+  const viewObserver = new IntersectionObserver(
+    (entries) => {
+      entries.forEach((entry) => {
+        const key = entry.target === beforeRoot ? "before" : "after";
+        intersecting[key] = entry.isIntersecting;
+        showing[key] = entry.intersectionRatio >= 0.35;
+        if (showing[key]) visible[key] = true;
+      });
+      startBefore();
+      startAfter();
+    },
+    { threshold: [0, 0.35] },
+  );
+  viewObserver.observe(beforeRoot);
+  viewObserver.observe(afterRoot);
+
+  if (!state.preloaderDone) {
     document.addEventListener(
       "preloader:done",
       () => {
-        preloaderDone = true;
-        revealText(current);
+        state.preloaderDone = true;
+        startBefore();
+        startAfter();
       },
       { once: true },
     );
   }
 
-  for (const state of [before, after]) {
-    state.buttons.forEach((button) => {
-      button.addEventListener("click", () => goTo(state));
-    });
-  }
-
   document.addEventListener("videoModalState", (e) => {
-    const active = current.player;
-    if (!active) return;
-
-    if (e.detail.isOpen) active.pause();
-    else startActivePlayer();
-  });
-
-  function setupText() {
-    textWrap.style.display = "grid";
-
-    for (const state of [before, after]) {
-      state.text.style.gridArea = "1 / 1";
-      state.text.style.position = "static";
-
-      if (typeof SplitText !== "undefined") {
-        state.words = new SplitText(state.text, {
-          type: "words",
-          tag: "span",
-          aria: "none",
-        }).words;
-      } else {
-        state.words = [state.text];
+    players.forEach((player) => {
+      if (e.detail?.isOpen) {
+        player.freeze();
+        return;
       }
-
-      gsap.set(state.words, { opacity: 0 });
-    }
-
-    gsap.set(after.text, { autoAlpha: 0 });
-  }
-
-  function setupAccessibility() {
-    lottieWrap.setAttribute("aria-hidden", "true");
-    textWrap.setAttribute("aria-live", "polite");
-    textWrap.setAttribute("aria-atomic", "true");
-  }
-
-  function setActive(state, instant = false) {
-    for (const s of [before, after]) {
-      const isActive = s === state;
-      s.buttons.forEach((button) => {
-        button.toggleAttribute("data-button-active", isActive);
-        button.setAttribute("aria-pressed", String(isActive));
-      });
-      s.text.setAttribute("aria-hidden", String(!isActive));
-    }
-
-    navs.forEach((nav) => placeHighlight(nav, instant));
-  }
-
-  function goTo(state) {
-    if (state === current) return;
-    current = state;
-
-    setActive(state);
-    revealText(state);
-    crossfadeLottie(state);
-  }
-
-  function isShowing(state) {
-    if (gsap.getProperty(state.text, "opacity") === 0) return false;
-    return state.words.some((word) => gsap.getProperty(word, "opacity") > 0);
-  }
-
-  function revealText(state) {
-    textTimeline?.kill();
-
-    const outgoing = other(state);
-    const tl = gsap.timeline({
-      onComplete: () => {
-        textDone = true;
-        startActivePlayer();
-      },
+      const key = beforeRoot.contains(player.canvas) ? "before" : "after";
+      if (intersecting[key]) player.unfreeze();
     });
-    textTimeline = tl;
-    textDone = false;
-
-    const showing = [outgoing, state].filter(isShowing).map((s) => s.text);
-    if (showing.length) {
-      tl.to(showing, {
-        autoAlpha: 0,
-        duration: TEXT.outDuration,
-        ease: "power2.out",
-      });
-    }
-
-    tl.set(outgoing.text, { autoAlpha: 0 })
-      .set(state.text, { autoAlpha: 1 })
-      .set([...outgoing.words, ...state.words], { opacity: 0 })
-      .to(state.words, {
-        opacity: 1,
-        duration: TEXT.wordDuration,
-        ease: "power2.out",
-        stagger: TEXT.wordStagger,
-      });
-  }
-
-  function placeHighlight(nav, instant = false) {
-    const highlight = nav.querySelector(':scope > [data-hero-lottie="highlight"]');
-    const active = nav.querySelector(":scope > [data-button-active]");
-    if (!highlight || !active || !nav.offsetWidth) return;
-
-    const navBox = nav.getBoundingClientRect();
-    const buttonBox = active.getBoundingClientRect();
-    const borderRight = nav.offsetWidth - nav.clientWidth - nav.clientLeft;
-    const left = buttonBox.left - navBox.left - nav.clientLeft;
-    const right = navBox.right - borderRight - buttonBox.right;
-
-    if (instant) highlight.style.transition = "none";
-    highlight.style.clipPath = `inset(0px ${right}px 0px ${left}px)`;
-    if (instant) {
-      void highlight.offsetWidth;
-      highlight.style.transition = "";
-    }
-  }
-
-  function crossfadeLottie(state) {
-    crossfade?.kill();
-
-    const outgoing = other(state);
-
-    if (state.player) {
-      syncPlayerLayout(state);
-      state.player.pause();
-      state.player.setFrame(restFrame(state));
-    }
-
-    if (prefersReducedMotion) {
-      gsap.set(state.host, { opacity: 1 });
-      gsap.set(outgoing.host, { opacity: 0 });
-      outgoing.player?.pause();
-      crossfade = null;
-      return;
-    }
-
-    crossfade = gsap
-      .timeline({
-        onComplete: () => {
-          outgoing.player?.pause();
-          crossfade = null;
-        },
-      })
-      .to(
-        outgoing.host,
-        { opacity: 0, duration: CROSSFADE_DURATION, ease: "power2.in" },
-        0,
-      )
-      .to(
-        state.host,
-        { opacity: 1, duration: CROSSFADE_DURATION, ease: "power2.out" },
-        0,
-      );
-  }
-
-  function getPlayerLayout(state) {
-    return {
-      fit: state === before ? "fit-height" : "cover",
-      align: [0.5, 0.5],
-    };
-  }
-
-  function syncPlayerLayout(state) {
-    if (!state.player) return;
-    state.player.resize();
-    state.player.setLayout(getPlayerLayout(state));
-  }
-
-  function observeSizes() {
-    const syncPlayers = debounce(() => {
-      syncPlayerLayout(before);
-      syncPlayerLayout(after);
-    }, 100);
-
-    if (!("ResizeObserver" in window)) {
-      window.addEventListener("resize", () => {
-        syncPlayers();
-        navs.forEach((nav) => placeHighlight(nav, true));
-      });
-      return;
-    }
-
-    new ResizeObserver(syncPlayers).observe(lottieWrap);
-
-    const navObserver = new ResizeObserver((entries) => {
-      entries.forEach((entry) => placeHighlight(entry.target, true));
-    });
-    navs.forEach((nav) => navObserver.observe(nav));
-  }
-
-  function loadPlayers() {
-    loadDotLottie()
-      .then((DotLottie) => {
-        before.player = createPlayer(DotLottie, before);
-        after.player = createPlayer(DotLottie, after);
-      })
-      .catch((err) => {
-        console.error("[hero] DotLottie failed to load:", err);
-      });
-  }
-
-  function createPlayer(DotLottie, state) {
-    const canvas = document.createElement("canvas");
-    canvas.style.width = "100%";
-    canvas.style.height = "100%";
-    canvas.style.display = "block";
-    state.host.appendChild(canvas);
-
-    const player = new DotLottie({
-      canvas,
-      src: state.src,
-      autoplay: false,
-      loop: false,
-      speed: LOTTIE_SPEED,
-      renderConfig: LOTTIE_RENDER,
-      layout: getPlayerLayout(state),
-    });
-
-    player.addEventListener("load", () => {
-      requestAnimationFrame(() => {
-        syncPlayerLayout(state);
-        if (prefersReducedMotion) player.setFrame(restFrame(state));
-        if (state === current) startActivePlayer();
-      });
-    });
-
-    player.addEventListener("complete", () => {
-      if (state === current) goTo(other(state));
-    });
-
-    player.addEventListener("loadError", () => {
-      console.error("[hero] Lottie failed to load:", state.src);
-    });
-
-    return player;
-  }
-
-  function restFrame(state) {
-    if (!prefersReducedMotion || !state.player) return 0;
-    return Math.round((state.player.totalFrames - 1) * state.stillProgress);
-  }
-
-  function startActivePlayer() {
-    if (!preloaderDone || !textDone || prefersReducedMotion) return;
-    current.player?.play();
-  }
+  });
 }
 
 /* -- Fixed footer height -- */
@@ -1176,19 +1311,11 @@ function initLegalTocOffset() {
   });
 }
 
-function debounce(fn, delay) {
-  let timer;
-  return () => {
-    clearTimeout(timer);
-    timer = setTimeout(fn, delay);
-  };
-}
-
 document.addEventListener("DOMContentLoaded", () => {
   initFooterHeight();
   initClipboardInteraction();
   initPreloader();
   initVideoModal();
-  initHeroAnimation();
+  initHeroMaps();
   initLegalTocOffset();
 });
