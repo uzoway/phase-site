@@ -1201,7 +1201,9 @@ function initFooterHeight() {
   if (!footer) return;
 
   const update = () => {
-    const isFixed = getComputedStyle(footer).position === "fixed";
+    const isFixed = ["fixed", "absolute"].includes(
+      getComputedStyle(footer).position,
+    );
     document.documentElement.style.setProperty(
       "--footer-height",
       isFixed ? `${footer.offsetHeight}px` : "0px",
