@@ -818,9 +818,7 @@ function initHeroMaps() {
   };
 
   const WORKER_ID = "hero-maps";
-  const FPS = 30;
   const COMP = { width: 830, height: 600 };
-  const MOBILE_SCALE = 0.98;
   const DOTS = {
     1: [557, 287],
     2: [746, 290],
@@ -828,58 +826,27 @@ function initHeroMaps() {
     4: [209, 255],
     5: [85, 276],
   };
-  const BOXES = {
-    1: [553, 752],
-    2: [534, 749],
-    3: [403, 644],
-    4: [203, 466],
-    5: [80, 318],
-  };
   const DEFAULT_DOT = 4;
   const HIT_RADIUS = 30;
-  const MOBILE_INTRO_END = 503;
-  const CAMERA = [
-    [0, "gulf"],
-    [29, "gulf"],
-    [100, "right"],
-    [135, "right"],
-    [180, "left"],
-    [287, "left"],
-    [332, "right"],
-    [417, "right"],
-    [503, "end"],
-  ];
+  const MOBILE_HIT_RADIUS = 45;
+  const ids = mobile
+    ? { map: "map_mobile", ui: "interactive_mobile", after: "after_m" }
+    : { map: "map", ui: "interactive", after: "after" };
 
   const state = {
     preloaderDone: !document.documentElement.classList.contains("is-loading"),
     created: false,
-    beforeStarted: false,
-    beforeReady: false,
-    afterStarted: false,
     defaultOpened: false,
-    uiStarted: false,
     uiReady: false,
-    free: false,
     modalOpen: false,
-    bgState: "",
-    skippedAt: 0,
     touchTap: false,
     pointer: null,
   };
-  const clock = { start: 0, pausedAt: 0 };
-  const visible = { before: false, after: false };
   const intersecting = { before: false, after: false };
-  const showing = { before: false, after: false };
+  const seen = { before: false, after: false };
+  const started = { before: false, after: false };
   const players = [];
-  let before = null;
-  let after = null;
-
-  const scroller = document.createElement("div");
-  scroller.setAttribute("data-hero-map-scroller", "");
-  const stage = document.createElement("div");
-  stage.setAttribute("data-hero-map-stage", "");
-  scroller.append(stage);
-  beforeRoot.prepend(scroller);
+  let maps = null;
 
   const makeCanvas = (layer) => {
     const canvas = document.createElement("canvas");
@@ -896,12 +863,18 @@ function initHeroMaps() {
     afterStill: makeCanvas("still"),
     afterAnim: makeCanvas("anim"),
   };
-  stage.append(canvases.beforeStill, canvases.beforeBg, canvases.beforeUi);
+  beforeRoot.prepend(
+    canvases.beforeStill,
+    canvases.beforeBg,
+    canvases.beforeUi,
+  );
   afterRoot.prepend(canvases.afterStill, canvases.afterAnim);
 
-  const reveal = (canvas) => {
+  const reveal = (...list) => {
     requestAnimationFrame(() => {
-      canvas.style.visibility = "";
+      list.forEach((canvas) => {
+        canvas.style.visibility = "";
+      });
     });
   };
 
@@ -912,24 +885,23 @@ function initHeroMaps() {
       player.addEventListener("loadError", reject, { once: true });
     });
 
-  const showStill = (player, animationId, canvas) =>
-    whenLoaded(player)
-      .then(async () => {
-        if (player.activeAnimationId !== animationId) {
-          await player.loadAnimation(animationId);
-        }
-        reveal(canvas);
-      })
-      .catch((err) => {
-        console.error("[hero] Map background failed to load:", err);
-      });
+  const prepareStill = async (player, animationId, canvas) => {
+    await whenLoaded(player);
+    if (player.activeAnimationId !== animationId) {
+      await player.loadAnimation(animationId);
+    }
+    reveal(canvas);
+  };
 
-  const markerRange = (player, name, fallback) => {
+  const prepareMotion = async (player) => {
+    await whenLoaded(player);
+    await player.stateMachineStop();
+  };
+
+  const markerEnd = (player, name, fallback) => {
     const marker = player.markers().find((m) => m.name === name);
     if (!marker) return fallback;
-    const start = marker.start ?? marker.time;
-    const end = marker.end ?? marker.time + marker.duration;
-    return [start, end];
+    return marker.end ?? marker.time + marker.duration;
   };
 
   const startMachine = async (player) => {
@@ -949,8 +921,7 @@ function initHeroMaps() {
 
     Promise.all([loadDotLottie(), fetchFile(beforeSrc), fetchFile(afterSrc)])
       .then(([{ DotLottieWorker }, beforeData, afterData]) => {
-        createBefore(DotLottieWorker, beforeData);
-        createAfter(DotLottieWorker, afterData);
+        createPlayers(DotLottieWorker, beforeData, afterData);
       })
       .catch((err) => {
         console.error("[hero] Maps failed to load:", err);
@@ -973,91 +944,102 @@ function initHeroMaps() {
     return player;
   }
 
-  function createBefore(DotLottieWorker, data) {
-    const still = makePlayer(DotLottieWorker, {
+  function createPlayers(DotLottieWorker, beforeData, afterData) {
+    const beforeStill = makePlayer(DotLottieWorker, {
       key: "before",
       canvas: canvases.beforeStill,
-      data,
+      data: beforeData,
       still: true,
       animationId: "map_bg",
     });
     const bg = makePlayer(DotLottieWorker, {
       key: "before",
       canvas: canvases.beforeBg,
-      data,
-      animationId: mobile ? "map_mobile" : "map",
-      stateMachineId: mobile ? "map_mobile_sm" : "map_sm",
+      data: beforeData,
+      animationId: ids.map,
+      stateMachineId: `${ids.map}_sm`,
     });
     const ui = makePlayer(DotLottieWorker, {
       key: "before",
       canvas: canvases.beforeUi,
-      data,
-      animationId: "interactive",
-      stateMachineId: "interactive_sm",
+      data: beforeData,
+      animationId: ids.ui,
+      stateMachineId: `${ids.ui}_sm`,
     });
-
-    showStill(still, "map_bg", canvases.beforeStill);
-
-    Promise.all([whenLoaded(bg), whenLoaded(ui)])
-      .then(() => {
-        const [readyFrame] = markerRange(bg, "ready", [mobile ? 503 : 291]);
-        const [, introEnd] = markerRange(bg, "intro", [0, mobile ? 772 : 560]);
-        before = { bg, ui, readyFrame, introEnd };
-
-        bg.addEventListener("stateMachineStateEntered", (e) => {
-          state.bgState = e.state;
-          if (e.state !== "loop") return;
-          markBeforeReady();
-          if (mobile) freeMobileMap();
-        });
-        ui.addEventListener("stateMachineStateEntered", (e) => {
-          if (e.state !== "idle") return;
-          state.uiReady = true;
-          markBeforeReady();
-          if (!mobile) openDefault();
-        });
-
-        startBefore();
-      })
-      .catch(() => {
-        console.error("[hero] Before map failed to load:", beforeSrc);
-      });
-  }
-
-  function createAfter(DotLottieWorker, data) {
-    const id = mobile ? "after_m" : "after";
-    const still = makePlayer(DotLottieWorker, {
+    const afterStill = makePlayer(DotLottieWorker, {
       key: "after",
       canvas: canvases.afterStill,
-      data,
+      data: afterData,
       still: true,
-      animationId: `${id}_bg`,
+      animationId: `${ids.after}_bg`,
     });
     const anim = makePlayer(DotLottieWorker, {
       key: "after",
       canvas: canvases.afterAnim,
-      data,
-      animationId: id,
-      stateMachineId: `${id}_sm`,
+      data: afterData,
+      animationId: ids.after,
+      stateMachineId: `${ids.after}_sm`,
     });
 
-    showStill(still, `${id}_bg`, canvases.afterStill);
+    ui.addEventListener("stateMachineStateEntered", (e) => {
+      if (e.state !== "idle" || state.uiReady) return;
+      state.uiReady = true;
+      openDefault();
+    });
 
-    whenLoaded(anim)
+    Promise.all([
+      prepareStill(beforeStill, "map_bg", canvases.beforeStill),
+      prepareStill(afterStill, `${ids.after}_bg`, canvases.afterStill),
+      prepareMotion(bg),
+      prepareMotion(ui),
+      prepareMotion(anim),
+    ])
       .then(() => {
-        const [, introEnd] = markerRange(anim, "intro", [0, 253]);
-        after = { anim, introEnd };
-        startAfter();
+        maps = {
+          bg,
+          ui,
+          anim,
+          beforeIntroEnd: markerEnd(bg, "intro", 560),
+          afterIntroEnd: markerEnd(anim, "intro", 253),
+        };
+        startMaps();
       })
-      .catch(() => {
-        console.error("[hero] After map failed to load:", afterSrc);
+      .catch((err) => {
+        console.error("[hero] Maps failed to load:", err);
       });
   }
 
-  const introFrame = () => {
-    const now = clock.pausedAt || performance.now();
-    return ((now - clock.start) / 1000) * FPS;
-  };
+  function startMaps() {
+    if (!maps || !state.preloaderDone) return;
+    if (seen.before && !started.before) {
+      started.before = true;
+      startBefore();
+    }
+    if (seen.after && !started.after) {
+      started.after = true;
+      startAfter();
+    }
+  }
+
+  async function startBefore() {
+    if (prefersReducedMotion) {
+      await maps.bg.setFrame(maps.beforeIntroEnd - 1);
+      await startMachine(maps.ui);
+      maps.ui.stateMachineSetBooleanInput("ready", true);
+    } else {
+      await Promise.all([startMachine(maps.bg), startMachine(maps.ui)]);
+    }
+    reveal(canvases.beforeBg, canvases.beforeUi);
+  }
+
+  async function startAfter() {
+    if (prefersReducedMotion) {
+      await maps.anim.setFrame(maps.afterIntroEnd - 1);
+    } else {
+      await startMachine(maps.anim);
+    }
+    reveal(canvases.afterAnim);
+  }
 
   function syncFreeze() {
     players.forEach((entry) => {
@@ -1071,71 +1053,6 @@ function initHeroMaps() {
         entry.player.unfreeze();
       }
     });
-
-    const frozen = state.modalOpen || !intersecting.before;
-    if (frozen && !clock.pausedAt) {
-      clock.pausedAt = performance.now();
-    } else if (!frozen && clock.pausedAt) {
-      clock.start += performance.now() - clock.pausedAt;
-      clock.pausedAt = 0;
-    }
-  }
-
-  function markBeforeReady() {
-    if (state.beforeReady) return;
-    state.beforeReady = true;
-    startAfter();
-  }
-
-  async function startUi() {
-    if (state.uiStarted) return;
-    state.uiStarted = true;
-    await startMachine(before.ui);
-    reveal(canvases.beforeUi);
-  }
-
-  async function startBefore() {
-    if (state.beforeStarted || !before) return;
-    if (!state.preloaderDone || !visible.before) return;
-    state.beforeStarted = true;
-
-    if (prefersReducedMotion) {
-      await before.bg.setFrame(before.introEnd - 1);
-      reveal(canvases.beforeBg);
-      if (mobile) {
-        freeMobileMap();
-      } else {
-        await startUi();
-        before.ui.stateMachineSetBooleanInput("ready", true);
-      }
-      markBeforeReady();
-      return;
-    }
-
-    state.bgState = "intro";
-    clock.start = performance.now();
-    await startMachine(before.bg);
-    reveal(canvases.beforeBg);
-    if (mobile) {
-      followCamera();
-    } else {
-      startUi();
-    }
-  }
-
-  async function startAfter() {
-    if (state.afterStarted || !after) return;
-    if (!state.preloaderDone || !visible.after) return;
-    const beforeInIntro = state.beforeStarted && !state.beforeReady;
-    if (beforeInIntro && showing.before) return;
-    state.afterStarted = true;
-
-    if (prefersReducedMotion) {
-      await after.anim.setFrame(after.introEnd - 1);
-    } else {
-      await startMachine(after.anim);
-    }
-    reveal(canvases.afterAnim);
   }
 
   function openDefault() {
@@ -1147,28 +1064,21 @@ function initHeroMaps() {
 
   function open(n) {
     [1, 2, 3, 4, 5].forEach((m) => {
-      before.ui.stateMachineSetBooleanInput(`hover${m}`, m === n);
+      maps.ui.stateMachineSetBooleanInput(`hover${m}`, m === n);
     });
-    if (!mobile || !n) return;
-
-    const [x0, x1] = BOXES[n].map((v) => v * MOBILE_SCALE);
-    const width = scroller.clientWidth;
-    const current = scroller.scrollLeft;
-    let left = Math.max(current, x1 + 12 - width);
-    left = Math.min(left, x0 - 12);
-    if (Math.abs(left - current) > 1) {
-      scroller.scrollTo({
-        left,
-        behavior: prefersReducedMotion ? "auto" : "smooth",
-      });
-    }
   }
 
   function dotAt(x, y, radius) {
-    const hit = Object.keys(DOTS).find(
-      (n) => Math.hypot(DOTS[n][0] - x, DOTS[n][1] - y) <= radius,
-    );
-    return hit ? Number(hit) : 0;
+    let hit = 0;
+    let closest = radius;
+    Object.entries(DOTS).forEach(([n, [dotX, dotY]]) => {
+      const distance = Math.hypot(dotX - x, dotY - y);
+      if (distance <= closest) {
+        closest = distance;
+        hit = Number(n);
+      }
+    });
+    return hit;
   }
 
   function compPoint(e) {
@@ -1183,158 +1093,55 @@ function initHeroMaps() {
     };
   }
 
-  const maxScroll = () => stage.offsetWidth - scroller.clientWidth;
-  const cameraAt = {
-    gulf: () => DOTS[1][0] * MOBILE_SCALE - scroller.clientWidth / 2,
-    left: () => 0,
-    right: maxScroll,
-    end: () => DOTS[DEFAULT_DOT][0] * MOBILE_SCALE - 66,
-  };
-  const ease = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
+  beforeRoot.addEventListener("pointermove", (e) => {
+    if (e.pointerType !== "mouse") return;
+    const { x, y } = compPoint(e);
+    state.pointer = [x, y];
+  });
+  beforeRoot.addEventListener("pointerleave", () => {
+    state.pointer = null;
+  });
 
-  function camera(frame) {
-    for (let i = 1; i < CAMERA.length; i++) {
-      const [f0, a] = CAMERA[i - 1];
-      const [f1, b] = CAMERA[i];
-      if (frame <= f1) {
-        const x0 = cameraAt[a]();
-        const x1 = cameraAt[b]();
-        const t = Math.max(0, (frame - f0) / (f1 - f0));
-        return x0 + (x1 - x0) * ease(t);
-      }
-    }
-    return cameraAt.end();
-  }
+  beforeRoot.addEventListener(
+    "pointerdown",
+    (e) => {
+      state.touchTap = e.pointerType !== "mouse";
+    },
+    true,
+  );
 
-  function centreStage() {
-    const offset = (beforeRoot.clientHeight - stage.offsetHeight) / 2;
-    stage.style.top = `${Math.min(0, offset)}px`;
-  }
-
-  function followCamera() {
-    if (state.free) return;
-    const frame = introFrame();
-    if (frame < MOBILE_INTRO_END && state.bgState === "intro") {
-      stage.style.transform = `translateX(${-camera(frame)}px)`;
-      requestAnimationFrame(followCamera);
-      return;
-    }
-    freeMobileMap();
-  }
-
-  async function freeMobileMap() {
-    if (state.free) return;
-    state.free = true;
-    stage.style.transform = "";
-    scroller.scrollLeft = cameraAt.end();
-    beforeRoot.classList.add("is-free");
-    updateScrollbar();
-    markBeforeReady();
-    await startUi();
-    before.ui.stateMachineSetBooleanInput("ready", true);
-    open(DEFAULT_DOT);
-  }
-
-  let thumb = null;
-  let scrollFrame = 0;
-
-  function updateScrollbar() {
-    scrollFrame = 0;
-    if (!thumb) return;
-    const track = thumb.parentElement.clientWidth;
-    const range = scroller.scrollWidth - scroller.clientWidth;
-    const size = (scroller.clientWidth / scroller.scrollWidth) * track;
-    const progress = range > 0 ? scroller.scrollLeft / range : 0;
-    thumb.style.width = `${size}px`;
-    thumb.style.transform = `translateX(${progress * (track - size)}px)`;
-  }
-
-  if (mobile) {
-    const bar = document.createElement("div");
-    bar.setAttribute("data-hero-map-scrollbar", "");
-    bar.setAttribute("aria-hidden", "true");
-    thumb = document.createElement("div");
-    thumb.setAttribute("data-hero-map-thumb", "");
-    bar.append(thumb);
-    beforeRoot.append(bar);
-
-    scroller.addEventListener(
-      "scroll",
-      () => {
-        scrollFrame ||= requestAnimationFrame(updateScrollbar);
-      },
-      { passive: true },
-    );
-
-    centreStage();
-    window.addEventListener("resize", () => {
-      centreStage();
-      updateScrollbar();
-    });
-    stage.style.transform = `translateX(${-cameraAt.gulf()}px)`;
-
-    beforeRoot.addEventListener("pointerdown", () => {
-      if (state.free || state.skippedAt || !state.beforeStarted) return;
-      if (state.bgState !== "intro") return;
-      state.skippedAt = performance.now();
-      before.bg.stateMachineSetBooleanInput("skip", true);
-    });
-
-    stage.addEventListener("click", (e) => {
-      if (!state.free || performance.now() - state.skippedAt < 600) return;
-      const rect = stage.getBoundingClientRect();
-      const x = (e.clientX - rect.left) / MOBILE_SCALE;
-      const y = (e.clientY - rect.top) / MOBILE_SCALE;
-      open(dotAt(x, y, HIT_RADIUS));
-    });
-  } else {
-    beforeRoot.addEventListener("pointermove", (e) => {
-      if (e.pointerType !== "mouse") return;
-      const { x, y } = compPoint(e);
-      state.pointer = [x, y];
-    });
-    beforeRoot.addEventListener("pointerleave", () => {
-      state.pointer = null;
-    });
-
+  [
+    "pointerdown",
+    "pointerup",
+    "pointermove",
+    "pointerenter",
+    "pointerleave",
+    "pointerover",
+    "pointerout",
+  ].forEach((type) => {
     beforeRoot.addEventListener(
-      "pointerdown",
+      type,
       (e) => {
-        state.touchTap = e.pointerType !== "mouse";
+        if (e.pointerType !== "mouse") e.stopPropagation();
       },
       true,
     );
+  });
 
-    [
-      "pointerdown",
-      "pointerup",
-      "pointermove",
-      "pointerenter",
-      "pointerleave",
-      "pointerover",
-      "pointerout",
-    ].forEach((type) => {
-      beforeRoot.addEventListener(
-        type,
-        (e) => {
-          if (e.pointerType !== "mouse") e.stopPropagation();
-        },
-        true,
-      );
-    });
-
-    beforeRoot.addEventListener(
-      "click",
-      (e) => {
-        if (!state.touchTap) return;
-        e.stopPropagation();
-        if (!before || !state.uiReady) return;
-        const { x, y, scale } = compPoint(e);
-        open(dotAt(x, y, HIT_RADIUS / Math.min(scale, 1)));
-      },
-      true,
-    );
-  }
+  beforeRoot.addEventListener(
+    "click",
+    (e) => {
+      if (!state.touchTap) return;
+      e.stopPropagation();
+      if (!maps || !state.uiReady) return;
+      const { x, y, scale } = compPoint(e);
+      const radius = mobile
+        ? MOBILE_HIT_RADIUS
+        : HIT_RADIUS / Math.min(scale, 1);
+      open(dotAt(x, y, radius));
+    },
+    true,
+  );
 
   const nearObserver = new IntersectionObserver(
     (entries) => {
@@ -1353,12 +1160,10 @@ function initHeroMaps() {
       entries.forEach((entry) => {
         const key = entry.target === beforeRoot ? "before" : "after";
         intersecting[key] = entry.isIntersecting;
-        showing[key] = entry.intersectionRatio >= 0.35;
-        if (showing[key]) visible[key] = true;
+        if (entry.intersectionRatio >= 0.35) seen[key] = true;
       });
       syncFreeze();
-      startBefore();
-      startAfter();
+      startMaps();
     },
     { threshold: [0, 0.35] },
   );
@@ -1370,8 +1175,7 @@ function initHeroMaps() {
       "preloader:done",
       () => {
         state.preloaderDone = true;
-        startBefore();
-        startAfter();
+        startMaps();
       },
       { once: true },
     );
