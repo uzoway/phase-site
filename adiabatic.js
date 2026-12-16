@@ -90,7 +90,7 @@ function initClipboardInteraction() {
     return () => button.removeEventListener("click", handleClick);
   });
 
-  mm.add("(max-width: 766px)", () => {
+  mm.add("(max-width: 767px)", () => {
     gsap.set(modal, {
       x: "-50%",
       xPercent: 0,
@@ -178,7 +178,7 @@ function initPreloader() {
 
   loadDotLottie()
     .then(({ DotLottieWorker }) => {
-      const isMobile = window.matchMedia("(max-width: 990px)").matches;
+      const isMobile = window.matchMedia("(max-width: 991px)").matches;
       player = new DotLottieWorker({
         workerId: "preloader",
         canvas,
