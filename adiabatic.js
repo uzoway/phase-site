@@ -47,7 +47,7 @@ function initClipboardInteraction() {
 
   const mm = gsap.matchMedia();
 
-  mm.add("(min-width: 767px)", () => {
+  mm.add("(min-width: 768px)", () => {
     gsap.set(modal, {
       x: 0,
       xPercent: 0,
@@ -807,15 +807,16 @@ function initHeroMaps() {
     return;
   }
 
-  const mobile = window.matchMedia("(max-width: 767px)").matches;
+  const breakpoint = window.matchMedia("(max-width: 767px)");
+  let mobile = breakpoint.matches;
   const dpr = window.devicePixelRatio || 1;
   const layout = { fit: "cover", align: [0.5, 0.5] };
   const stillRender = { autoResize: true, devicePixelRatio: dpr };
-  const motionRender = {
+  const motionRender = () => ({
     autoResize: true,
     freezeOnOffscreen: false,
     devicePixelRatio: mobile ? Math.min(dpr, 1.5) : dpr,
-  };
+  });
 
   const WORKER_ID = "hero-maps";
   const COMP = { width: 830, height: 600 };
@@ -829,9 +830,16 @@ function initHeroMaps() {
   const DEFAULT_DOT = 4;
   const HIT_RADIUS = 30;
   const MOBILE_HIT_RADIUS = 45;
-  const ids = mobile
-    ? { map: "map_mobile", ui: "interactive_mobile", after: "after_m" }
-    : { map: "map", ui: "interactive", after: "after" };
+  const PORTRAIT_RATIO = 0.95;
+  const isPortrait = () =>
+    mobile || afterRoot.clientWidth < afterRoot.clientHeight * PORTRAIT_RATIO;
+  let portrait = isPortrait();
+  const idsFor = () => ({
+    map: mobile ? "map_mobile" : "map",
+    ui: mobile ? "interactive_mobile" : "interactive",
+    after: portrait ? "after_m" : "after",
+  });
+  let ids = idsFor();
 
   const state = {
     preloaderDone: !document.documentElement.classList.contains("is-loading"),
@@ -847,6 +855,8 @@ function initHeroMaps() {
   const started = { before: false, after: false };
   const players = [];
   let maps = null;
+  let files = null;
+  let generation = 0;
 
   const makeCanvas = (layer) => {
     const canvas = document.createElement("canvas");
@@ -856,19 +866,19 @@ function initHeroMaps() {
     return canvas;
   };
 
-  const canvases = {
-    beforeStill: makeCanvas("still"),
-    beforeBg: makeCanvas("bg"),
-    beforeUi: makeCanvas("ui"),
-    afterStill: makeCanvas("still"),
-    afterAnim: makeCanvas("anim"),
+  const makeCanvases = () => {
+    const set = {
+      beforeStill: makeCanvas("still"),
+      beforeBg: makeCanvas("bg"),
+      beforeUi: makeCanvas("ui"),
+      afterStill: makeCanvas("still"),
+      afterAnim: makeCanvas("anim"),
+    };
+    beforeRoot.prepend(set.beforeStill, set.beforeBg, set.beforeUi);
+    afterRoot.prepend(set.afterStill, set.afterAnim);
+    return set;
   };
-  beforeRoot.prepend(
-    canvases.beforeStill,
-    canvases.beforeBg,
-    canvases.beforeUi,
-  );
-  afterRoot.prepend(canvases.afterStill, canvases.afterAnim);
+  let canvases = makeCanvases();
 
   const reveal = (...list) => {
     requestAnimationFrame(() => {
@@ -919,14 +929,54 @@ function initHeroMaps() {
     if (state.created) return;
     state.created = true;
 
-    Promise.all([loadDotLottie(), fetchFile(beforeSrc), fetchFile(afterSrc)])
+    files = Promise.all([
+      loadDotLottie(),
+      fetchFile(beforeSrc),
+      fetchFile(afterSrc),
+    ]);
+    build();
+  }
+
+  function build() {
+    const current = ++generation;
+    files
       .then(([{ DotLottieWorker }, beforeData, afterData]) => {
-        createPlayers(DotLottieWorker, beforeData, afterData);
+        if (current !== generation) return;
+        createPlayers(DotLottieWorker, beforeData, afterData, current);
       })
       .catch((err) => {
         console.error("[hero] Maps failed to load:", err);
       });
   }
+
+  function rebuild() {
+    generation++;
+    players.splice(0).forEach(({ player }) => player.destroy());
+    Object.values(canvases).forEach((canvas) => canvas.remove());
+    canvases = makeCanvases();
+    maps = null;
+    state.uiReady = false;
+    state.defaultOpened = false;
+    started.before = false;
+    started.after = false;
+    build();
+  }
+
+  let rebuildTimer;
+  const checkLayout = () => {
+    clearTimeout(rebuildTimer);
+    rebuildTimer = setTimeout(() => {
+      const wasMobile = mobile;
+      const wasPortrait = portrait;
+      mobile = breakpoint.matches;
+      portrait = isPortrait();
+      if (mobile === wasMobile && portrait === wasPortrait) return;
+      ids = idsFor();
+      if (state.created) rebuild();
+    }, 200);
+  };
+  breakpoint.addEventListener("change", checkLayout);
+  new ResizeObserver(checkLayout).observe(afterRoot);
 
   function makePlayer(DotLottieWorker, options) {
     const { key, canvas, data, still, animationId, stateMachineId } = options;
@@ -938,13 +988,13 @@ function initHeroMaps() {
       animationId,
       stateMachineId,
       workerId: WORKER_ID,
-      renderConfig: still ? stillRender : motionRender,
+      renderConfig: still ? stillRender : motionRender(),
     });
     players.push({ player, key, still, frozen: false });
     return player;
   }
 
-  function createPlayers(DotLottieWorker, beforeData, afterData) {
+  function createPlayers(DotLottieWorker, beforeData, afterData, current) {
     const beforeStill = makePlayer(DotLottieWorker, {
       key: "before",
       canvas: canvases.beforeStill,
@@ -982,6 +1032,7 @@ function initHeroMaps() {
     });
 
     ui.addEventListener("stateMachineStateEntered", (e) => {
+      if (current !== generation) return;
       if (e.state !== "idle" || state.uiReady) return;
       state.uiReady = true;
       openDefault();
@@ -995,6 +1046,7 @@ function initHeroMaps() {
       prepareMotion(anim),
     ])
       .then(() => {
+        if (current !== generation) return;
         maps = {
           bg,
           ui,
@@ -1002,9 +1054,11 @@ function initHeroMaps() {
           beforeIntroEnd: markerEnd(bg, "intro", 560),
           afterIntroEnd: markerEnd(anim, "intro", 253),
         };
+        syncFreeze();
         startMaps();
       })
       .catch((err) => {
+        if (current !== generation) return;
         console.error("[hero] Maps failed to load:", err);
       });
   }
@@ -1187,6 +1241,37 @@ function initHeroMaps() {
   });
 }
 
+/* -- Hero title -- */
+function initHeroTitle() {
+  const title = document.querySelector(".hero_title");
+  if (!title) return;
+  const wrap = title.parentElement;
+
+  title.querySelectorAll("br").forEach((br) => br.before(" "));
+  title.querySelector(".hero_title-span")?.before(" ");
+
+  const ONE_LINE_RATIO = 0.7;
+  const desktop = window.matchMedia("(min-width: 992px)");
+  let lastWidth = 0;
+
+  const update = () => {
+    const width = wrap.clientWidth;
+    if (width === lastWidth) return;
+    lastWidth = width;
+    title.classList.add("is-one-line");
+    const fits =
+      desktop.matches &&
+      title.getBoundingClientRect().width <= width * ONE_LINE_RATIO;
+    title.classList.toggle("is-one-line", fits);
+  };
+
+  new ResizeObserver(update).observe(wrap);
+  document.fonts?.ready.then(() => {
+    lastWidth = 0;
+    update();
+  });
+}
+
 /* -- Current year -- */
 function initCurrentYear() {
   const year = String(new Date().getFullYear());
@@ -1223,7 +1308,7 @@ function initLegalTocOffset() {
   );
   if (!tocLinks.length) return;
 
-  const desktop = window.matchMedia("(min-width: 767px)");
+  const desktop = window.matchMedia("(min-width: 768px)");
 
   tocLinks.forEach((link) => {
     link.addEventListener("click", (e) => {
@@ -1262,5 +1347,6 @@ document.addEventListener("DOMContentLoaded", () => {
   initPreloader();
   initVideoModal();
   initHeroMaps();
+  initHeroTitle();
   initLegalTocOffset();
 });
