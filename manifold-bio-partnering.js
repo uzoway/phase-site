@@ -4,6 +4,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const pillQuery = window.matchMedia('(max-width: 991px)');
+  const canHover = window.matchMedia('(hover: hover) and (pointer: fine)');
+  const EASE = 'power4.out';
 
   /* -- Smooth scroll -- */
   const scroller = { y: 0, x: 0 };
@@ -15,7 +17,10 @@ document.addEventListener('DOMContentLoaded', () => {
     return gsap.to(scroller, {
       [axis]: to,
       ...vars,
-      onUpdate: () => { target[prop] = scroller[axis]; }
+      onUpdate: () => {
+        target[prop] = scroller[axis];
+        if (vars.onUpdate) vars.onUpdate();
+      }
     });
   };
 
@@ -27,92 +32,132 @@ document.addEventListener('DOMContentLoaded', () => {
     const links = gsap.utils.toArray(nav.querySelectorAll('[data-section-link]'));
     const sections = links.map((link) => document.getElementById(link.dataset.sectionLink));
     const edges = { a: 0, b: 0 };
-    const STATE = 'color,backgroundColor,opacity';
+    const STATE = 'color,opacity';
     let active = links.findIndex((link) => link.classList.contains('is-active'));
+    let pills = pillQuery.matches;
     let locked = false;
+    let width = window.innerWidth;
 
     const snapshot = (el) => {
       const style = getComputedStyle(el);
-      return { color: style.color, backgroundColor: style.backgroundColor, opacity: parseFloat(style.opacity) };
+      return { color: style.color, opacity: parseFloat(style.opacity) };
     };
 
     const paint = (link, on, instant) => {
-      if (link.classList.contains('is-active') === on && !gsap.isTweening(link)) return;
-      const from = snapshot(link);
-      link.classList.toggle('is-active', on);
       if (on) link.setAttribute('aria-current', 'true');
       else link.removeAttribute('aria-current');
-      if (instant || reduceMotion.matches) {
-        gsap.set(link, { clearProps: STATE });
-        return;
-      }
+      if (link.classList.contains('is-active') === on) return;
+      const from = snapshot(link);
+      link.classList.toggle('is-active', on);
+      gsap.killTweensOf(link, STATE);
       gsap.set(link, { clearProps: STATE });
-      const to = snapshot(link);
+      if (instant || reduceMotion.matches) return;
       gsap.fromTo(link, from, {
-        ...to,
-        duration: pillQuery.matches ? 0.32 : 0.4,
-        ease: on ? 'power2.out' : 'power2.inOut',
-        overwrite: 'auto',
+        ...snapshot(link),
+        duration: pills ? 0.35 : 0.4,
+        ease: 'power2.out',
         clearProps: STATE
       });
     };
 
-    const paintIndicator = () => gsap.set(indicator, { y: edges.a, height: edges.b - edges.a });
+    const paintEdges = () => gsap.set(indicator, { y: edges.a, height: edges.b - edges.a });
 
-    const moveIndicator = (index, instant) => {
-      if (pillQuery.matches) return;
+    const moveLine = (index, instant, previous) => {
       const box = links[index].getBoundingClientRect();
       const frame = list.getBoundingClientRect();
       const next = { a: box.top - frame.top, b: box.bottom - frame.top };
-      const forward = index > active;
-      if (instant || reduceMotion.matches) {
+      if (instant || reduceMotion.matches || previous < 0) {
         gsap.killTweensOf(edges);
         Object.assign(edges, next);
-        paintIndicator();
+        paintEdges();
         return;
       }
+      const forward = index > previous;
       const lead = { duration: 0.42, ease: 'power3.out' };
       const trail = { duration: 0.62, ease: 'power3.out', delay: 0.06 };
-      gsap.to(edges, { a: next.a, ...(forward ? trail : lead), overwrite: false, onUpdate: paintIndicator });
-      gsap.to(edges, { b: next.b, ...(forward ? lead : trail), overwrite: false, onUpdate: paintIndicator });
+      gsap.to(edges, { a: next.a, ...(forward ? trail : lead), overwrite: false, onUpdate: paintEdges });
+      gsap.to(edges, { b: next.b, ...(forward ? lead : trail), overwrite: false, onUpdate: paintEdges });
+    };
+
+    const movePill = (index, instant) => {
+      const link = links[index];
+      const to = { x: link.offsetLeft, width: link.offsetWidth };
+      if (instant || reduceMotion.matches) {
+        gsap.killTweensOf(indicator);
+        gsap.set(indicator, to);
+        return;
+      }
+      gsap.to(indicator, { ...to, duration: 0.5, ease: EASE, overwrite: 'auto' });
     };
 
     const updateFades = () => {
-      if (!pillQuery.matches) {
-        nav.style.removeProperty('mask-image');
-        nav.style.removeProperty('-webkit-mask-image');
+      if (!pills) {
+        list.style.removeProperty('mask-image');
+        list.style.removeProperty('-webkit-mask-image');
         return;
       }
-      const max = nav.scrollWidth - nav.clientWidth;
-      const left = nav.scrollLeft > 2 ? 24 : 0;
-      const right = nav.scrollLeft < max - 2 ? 24 : 0;
-      const mask = `linear-gradient(90deg, transparent 0, #000 ${left}px, #000 calc(100% - ${right}px), transparent 100%)`;
-      nav.style.maskImage = mask;
-      nav.style.webkitMaskImage = mask;
+      const max = list.scrollWidth - list.clientWidth;
+      const left = gsap.utils.clamp(0, 24, list.scrollLeft);
+      const right = gsap.utils.clamp(0, 24, max - list.scrollLeft);
+      const mask = `linear-gradient(90deg, transparent 0, #000 ${left.toFixed(1)}px, #000 calc(100% - ${right.toFixed(1)}px), transparent 100%)`;
+      list.style.maskImage = mask;
+      list.style.webkitMaskImage = mask;
     };
 
     const centerPill = (link, instant) => {
-      if (!pillQuery.matches) return;
-      const max = nav.scrollWidth - nav.clientWidth;
+      const max = list.scrollWidth - list.clientWidth;
       if (max <= 0) return;
-      const x = gsap.utils.clamp(0, max, link.offsetLeft - (nav.clientWidth - link.offsetWidth) / 2);
-      if (Math.abs(x - nav.scrollLeft) < 1) return;
+      const x = gsap.utils.clamp(0, max, link.offsetLeft - (list.clientWidth - link.offsetWidth) / 2);
+      if (Math.abs(x - list.scrollLeft) < 1) return;
       if (instant || reduceMotion.matches) {
-        nav.scrollLeft = x;
+        list.scrollLeft = x;
         updateFades();
         return;
       }
-      tweenScroll('x', nav, x, { duration: 0.55, ease: 'power3.out', onUpdate: updateFades });
+      tweenScroll('x', list, x, { duration: 0.5, ease: EASE, onUpdate: updateFades });
     };
 
     const setActive = (index, instant) => {
       if (index < 0 || index >= links.length) return;
       if (index === active && !instant) return;
-      moveIndicator(index, instant || active === -1);
-      links.forEach((link, i) => paint(link, i === index, instant));
-      if (!pillQuery.matches) gsap.to(links[index], { x: 0, duration: instant ? 0 : 0.4, ease: 'power3.out' });
+      const previous = active;
       active = index;
-      centerPill(links[index], instant);
+      links.forEach((link, i) => paint(link, i === index, instant));
+      if (pills) {
+        movePill(index, instant);
+        centerPill(links[index], instant);
+      } else {
+        moveLine(index, instant, previous);
+        gsap.to(links[index], { x: 0, duration: instant ? 0 : 0.4, ease: 'power3.out' });
+      }
+    };
+
+    const layout = () => {
+      pills = pillQuery.matches;
+      gsap.killTweensOf([indicator, edges]);
+      gsap.killTweensOf(scroller, 'x');
+      gsap.set(indicator, { clearProps: 'all' });
+      gsap.set(links, { clearProps: 'transform,backgroundColor' });
+      if (pills) gsap.set(links, { backgroundColor: 'transparent' });
+      const current = Math.max(active, 0);
+      active = -1;
+      setActive(current, true);
+      updateFades();
+    };
+
+    const readerLine = () => {
+      const stickyTop = parseFloat(getComputedStyle(nav).top) || 0;
+      return Math.max(stickyTop + nav.offsetHeight + 32, window.innerHeight * 0.45);
+    };
+
+    const spy = () => {
+      if (locked) return;
+      const line = readerLine();
+      let index = 0;
+      sections.forEach((section, i) => {
+        if (section && section.getBoundingClientRect().top <= line) index = i;
+      });
+      setActive(index);
     };
 
     links.forEach((link, i) => {
@@ -124,7 +169,7 @@ document.addEventListener('DOMContentLoaded', () => {
         locked = true;
         setActive(i);
         const stickyTop = parseFloat(getComputedStyle(nav).top) || 0;
-        const offset = stickyTop + (pillQuery.matches ? nav.offsetHeight + 24 : 0);
+        const offset = stickyTop + (pills ? nav.offsetHeight + 24 : 0);
         const top = Math.max(0, section.getBoundingClientRect().top + window.scrollY - offset);
         let tween;
         const done = () => {
@@ -152,74 +197,79 @@ document.addEventListener('DOMContentLoaded', () => {
         });
       });
 
-      link.addEventListener('pointerdown', () => {
-        if (!pillQuery.matches) return;
-        gsap.to(link, { scale: 0.96, duration: 0.14, ease: 'power2.out', overwrite: 'auto' });
-      });
-      ['pointerup', 'pointerleave', 'pointercancel'].forEach((type) => {
-        link.addEventListener(type, () => {
-          if (!pillQuery.matches) return;
-          gsap.to(link, { scale: 1, duration: 0.45, ease: 'back.out(2.4)', overwrite: 'auto' });
-        });
-      });
-
       link.addEventListener('mouseenter', () => {
-        if (pillQuery.matches || i === active) return;
+        if (pills || !canHover.matches || i === active) return;
         gsap.to(link, { x: 4, opacity: 0.8, duration: 0.3, ease: 'power3.out', overwrite: 'auto' });
       });
       link.addEventListener('mouseleave', () => {
-        if (pillQuery.matches || i === active) return;
+        if (pills || !canHover.matches || i === active) return;
         gsap.to(link, { x: 0, opacity: 0.5, duration: 0.4, ease: 'power3.out', overwrite: 'auto', clearProps: 'opacity' });
       });
     });
 
+    ['touchstart', 'wheel'].forEach((type) => {
+      list.addEventListener(type, () => gsap.killTweensOf(scroller, 'x'), { passive: true });
+    });
+    list.addEventListener('scroll', updateFades, { passive: true });
+    pillQuery.addEventListener('change', layout);
+
     if (window.ScrollTrigger) {
-      sections.forEach((section, i) => {
-        if (!section) return;
-        ScrollTrigger.create({
-          trigger: section,
-          start: 'top 45%',
-          end: 'bottom 45%',
-          onToggle: (self) => {
-            if (self.isActive && !locked) setActive(i);
-          }
-        });
-      });
+      ScrollTrigger.create({ start: 0, end: 'max', onUpdate: spy });
       ScrollTrigger.addEventListener('refresh', () => {
-        gsap.set(links, { x: 0, scale: 1 });
-        if (active > -1) setActive(active, true);
-        updateFades();
+        if (window.innerWidth === width) return;
+        width = window.innerWidth;
+        layout();
       });
     }
 
-    nav.addEventListener('scroll', updateFades, { passive: true });
-    pillQuery.addEventListener('change', () => {
-      gsap.set(indicator, { clearProps: 'all' });
-      gsap.set(links, { clearProps: 'transform,' + STATE });
-      setActive(Math.max(active, 0), true);
-      updateFades();
-    });
-
     const hashIndex = sections.findIndex((section) => section && `#${section.id}` === window.location.hash);
-    const start = hashIndex > -1 ? hashIndex : Math.max(active, 0);
-    active = -1;
-    setActive(start, true);
-    updateFades();
-    if (!pillQuery.matches) gsap.from(indicator, { autoAlpha: 0, duration: 0.6, ease: 'power2.out', delay: 0.2 });
+    if (hashIndex > -1) active = hashIndex;
+    layout();
+    if (!pills) gsap.from(indicator, { autoAlpha: 0, duration: 0.6, ease: 'power2.out', delay: 0.2 });
   }
 
   /* -- Logo card hover -- */
   gsap.utils.toArray('.logo-card').forEach((card) => {
     const arrow = card.querySelector('.logo-card_arrow');
-    const logo = card.querySelector('.logo-card_logo');
+    const glow = { x: 100, y: 100, s: 1 };
+    let inside = false;
+    const paintGlow = () => {
+      card.style.backgroundImage = `radial-gradient(${(161.13 * glow.s).toFixed(2)}% ${(92.29 * glow.s).toFixed(2)}% at ${glow.x.toFixed(2)}% ${glow.y.toFixed(2)}%, var(--_color---primary--tint) 0%, var(--_color---neutral--white) 100%)`;
+    };
     card.addEventListener('mouseenter', () => {
-      gsap.to(card, { y: -3, duration: 0.4, ease: 'power3.out', overwrite: 'auto' });
-      gsap.to(arrow, { x: 5, duration: 0.4, ease: 'power3.out', overwrite: 'auto' });
-      gsap.to(logo, { scale: 1.04, duration: 0.5, ease: 'power3.out', overwrite: 'auto' });
+      if (!canHover.matches || reduceMotion.matches) return;
+      inside = true;
+      gsap.to(glow, { s: 1.18, duration: 0.7, ease: 'power3.out', overwrite: 'auto', onUpdate: paintGlow });
+      if (arrow) gsap.to(arrow, { x: 4, duration: 0.4, ease: 'power3.out', overwrite: 'auto' });
+    });
+    card.addEventListener('mousemove', (event) => {
+      if (!inside) return;
+      const box = card.getBoundingClientRect();
+      const px = ((event.clientX - box.left) / box.width) * 100;
+      const py = ((event.clientY - box.top) / box.height) * 100;
+      gsap.to(glow, {
+        x: gsap.utils.interpolate(100, px, 0.35),
+        y: gsap.utils.interpolate(100, py, 0.35),
+        duration: 0.9,
+        ease: 'power3.out',
+        overwrite: 'auto',
+        onUpdate: paintGlow
+      });
     });
     card.addEventListener('mouseleave', () => {
-      gsap.to([card, arrow], { x: 0, y: 0, duration: 0.5, ease: 'power3.out', overwrite: 'auto' });
-      gsap.to(logo, { scale: 1, duration: 0.5, ease: 'power3.out', overwrite: 'auto' });
+      if (!inside) return;
+      inside = false;
+      gsap.to(glow, {
+        x: 100,
+        y: 100,
+        s: 1,
+        duration: 0.8,
+        ease: 'power3.out',
+        overwrite: 'auto',
+        onUpdate: paintGlow,
+        onComplete: () => card.style.removeProperty('background-image')
+      });
+      if (arrow) gsap.to(arrow, { x: 0, duration: 0.5, ease: 'power3.out', overwrite: 'auto' });
     });
   });
 

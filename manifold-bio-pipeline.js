@@ -17,15 +17,14 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const head = document.querySelector('.pipeline_head');
-  const stageLabels = head ? Array.from(head.querySelectorAll('.pipeline_label')).slice(-3) : [];
   const rows = gsap.utils.toArray('.pipeline_row');
 
   const boundaries = () => {
-    if (stageLabels.length < 3) return [1 / 3, 2 / 3];
-    const start = stageLabels[0].getBoundingClientRect().left;
-    const span = head.getBoundingClientRect().right - start;
-    if (span <= 0) return [1 / 3, 2 / 3];
-    return stageLabels.slice(1).map((label) => (label.getBoundingClientRect().left - start) / span);
+    if (!head) return [1 / 3, 2 / 3];
+    const columns = getComputedStyle(head).gridTemplateColumns.split(' ').map(parseFloat).filter((n) => n > 0).slice(-3);
+    const total = columns.reduce((sum, n) => sum + n, 0);
+    if (columns.length < 3 || total <= 0) return [1 / 3, 2 / 3];
+    return [columns[0] / total, (columns[0] + columns[1]) / total];
   };
 
   const toWidth = (value, [first, second]) => {
