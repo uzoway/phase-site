@@ -387,40 +387,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const visuals = gsap.utils.toArray('[data-illustration]').filter((el) => builders[el.dataset.illustration]);
 
-  const timelines = new Map();
-
+  const built = new WeakSet();
   const build = (el) => {
-    if (timelines.has(el)) return timelines.get(el);
+    if (built.has(el)) return;
+    built.add(el);
     el.replaceChildren(builders[el.dataset.illustration]());
-    const tl = gsap.timeline({ paused: true, defaults: { ease: 'expo.out' } });
-    timelines.set(el, tl);
-    if (reduceMotion.matches) return tl;
-    const dots = el.querySelectorAll('circle');
-    const lines = el.querySelectorAll('[data-brain-line]');
-    const fill = el.querySelector('[data-brain-fill]');
-    lines.forEach((line) => {
-      const length = line.getTotalLength();
-      gsap.set(line, { strokeDasharray: length, strokeDashoffset: length });
-    });
-    tl.from(dots, {
-      x: () => gsap.utils.random(-18, 18),
-      y: () => gsap.utils.random(-14, 14),
-      scale: 0,
-      transformOrigin: '50% 50%',
-      duration: 1.1,
-      stagger: { amount: 0.7, from: 'random' }
-    });
-    if (fill) tl.from(fill, { opacity: 0, duration: 0.8, ease: 'power2.out' }, 0.3);
-    if (lines.length) tl.to(lines, { strokeDashoffset: 0, duration: 1.2, ease: 'power2.inOut', stagger: 0.04 }, 0.35);
-    return tl;
-  };
-
-  const played = new Set();
-  const animate = (el, index) => {
-    if (played.has(el)) return;
-    played.add(el);
-    const tl = build(el);
-    gsap.delayedCall((index % 4) * 0.12, () => tl.play());
   };
 
   if (!window.ScrollTrigger || window.matchMedia('(min-width: 992px)').matches) {
@@ -429,7 +400,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const next = () => {
       const el = queue.shift();
       if (!el) return;
-      animate(el, visuals.indexOf(el));
+      build(el);
       idle(next);
     };
     const start = () => idle(next);
@@ -437,9 +408,13 @@ document.addEventListener('DOMContentLoaded', () => {
     else window.addEventListener('load', start, { once: true });
     return;
   }
-  visuals.forEach((el, index) => {
-    const trigger = el.closest('.process') || el;
-    ScrollTrigger.create({ trigger, start: 'top bottom', end: 'max', once: true, onEnter: () => build(el) });
-    ScrollTrigger.create({ trigger, start: 'top 80%', end: 'max', once: true, onEnter: () => animate(el, index) });
+  visuals.forEach((el) => {
+    ScrollTrigger.create({
+      trigger: el.closest('.process') || el,
+      start: () => `top ${window.innerHeight * 2}px`,
+      end: 'max',
+      once: true,
+      onEnter: () => build(el)
+    });
   });
 });
