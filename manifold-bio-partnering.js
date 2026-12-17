@@ -296,13 +296,22 @@ document.addEventListener('DOMContentLoaded', () => {
     const [x, y] = (code ? p.slice(1) : p).split(',').map(Number);
     return { code, x, y };
   });
+  const layers = new WeakMap();
+  const layer = (parent, code) => {
+    if (!layers.has(parent)) layers.set(parent, {});
+    const cache = layers.get(parent);
+    if (!cache[code]) {
+      const [color, alpha] = PALETTE[code];
+      const g = make('g');
+      g.style.fill = `var(${color})`;
+      if (alpha < 1) g.style.fillOpacity = alpha;
+      parent.appendChild(g);
+      cache[code] = g;
+    }
+    return cache[code];
+  };
   const dot = (parent, x, y, r, code) => {
-    const [color, alpha] = PALETTE[code] || PALETTE.a;
-    const c = make('circle', { cx: x.toFixed(2), cy: y.toFixed(2), r, 'data-dot': '' });
-    c.style.fill = `var(${color})`;
-    if (alpha < 1) c.style.fillOpacity = alpha;
-    parent.appendChild(c);
-    return c;
+    layer(parent, PALETTE[code] ? code : 'a').appendChild(make('circle', { cx: x.toFixed(2), cy: y.toFixed(2), r }));
   };
   const svgFrame = (w, h, fade) => {
     const svg = make('svg', { viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: 'xMidYMid meet', role: 'presentation', focusable: 'false' });
@@ -377,45 +386,48 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const visuals = gsap.utils.toArray('[data-illustration]').filter((el) => builders[el.dataset.illustration]);
-  visuals.forEach((el) => {
-    el.replaceChildren(builders[el.dataset.illustration]());
-  });
 
-  const mm = gsap.matchMedia();
-  mm.add('(prefers-reduced-motion: no-preference)', () => {
-    visuals.forEach((el, index) => {
-      const dots = el.querySelectorAll('[data-dot]');
-      const lines = el.querySelectorAll('[data-brain-line]');
-      const fill = el.querySelector('[data-brain-fill]');
-      lines.forEach((line) => {
-        const length = line.getTotalLength();
-        gsap.set(line, { strokeDasharray: length, strokeDashoffset: length });
-      });
-      const tl = gsap.timeline({
-        paused: true,
-        defaults: { ease: 'expo.out' }
-      });
-      tl.from(dots, {
-        x: () => gsap.utils.random(-18, 18),
-        y: () => gsap.utils.random(-14, 14),
-        scale: 0,
-        opacity: 0,
-        transformOrigin: '50% 50%',
-        duration: 1.1,
-        stagger: { amount: 0.7, from: 'random' }
-      });
-      if (fill) tl.from(fill, { opacity: 0, duration: 0.8, ease: 'power2.out' }, 0.3);
-      if (lines.length) tl.to(lines, { strokeDashoffset: 0, duration: 1.2, ease: 'power2.inOut', stagger: 0.04 }, 0.35);
-      if (window.ScrollTrigger) {
-        ScrollTrigger.create({
-          trigger: el.closest('.process') || el,
-          start: 'top 80%',
-          once: true,
-          onEnter: () => gsap.delayedCall((index % 4) * 0.12, () => tl.play())
-        });
-      } else {
-        tl.play();
-      }
+  const timelines = new Map();
+
+  const build = (el) => {
+    if (timelines.has(el)) return timelines.get(el);
+    el.replaceChildren(builders[el.dataset.illustration]());
+    const tl = gsap.timeline({ paused: true, defaults: { ease: 'expo.out' } });
+    timelines.set(el, tl);
+    if (reduceMotion.matches) return tl;
+    const dots = el.querySelectorAll('circle');
+    const lines = el.querySelectorAll('[data-brain-line]');
+    const fill = el.querySelector('[data-brain-fill]');
+    lines.forEach((line) => {
+      const length = line.getTotalLength();
+      gsap.set(line, { strokeDasharray: length, strokeDashoffset: length });
     });
+    tl.from(dots, {
+      x: () => gsap.utils.random(-18, 18),
+      y: () => gsap.utils.random(-14, 14),
+      scale: 0,
+      opacity: 0,
+      transformOrigin: '50% 50%',
+      duration: 1.1,
+      stagger: { amount: 0.7, from: 'random' }
+    });
+    if (fill) tl.from(fill, { opacity: 0, duration: 0.8, ease: 'power2.out' }, 0.3);
+    if (lines.length) tl.to(lines, { strokeDashoffset: 0, duration: 1.2, ease: 'power2.inOut', stagger: 0.04 }, 0.35);
+    return tl;
+  };
+
+  const animate = (el, index) => {
+    const tl = build(el);
+    gsap.delayedCall((index % 4) * 0.12, () => tl.play());
+  };
+
+  if (!window.ScrollTrigger) {
+    visuals.forEach(animate);
+    return;
+  }
+  visuals.forEach((el, index) => {
+    const trigger = el.closest('.process') || el;
+    ScrollTrigger.create({ trigger, start: 'top bottom', end: 'max', once: true, onEnter: () => build(el) });
+    ScrollTrigger.create({ trigger, start: 'top 80%', end: 'max', once: true, onEnter: () => animate(el, index) });
   });
 });
