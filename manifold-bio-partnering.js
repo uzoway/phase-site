@@ -416,12 +416,15 @@ document.addEventListener('DOMContentLoaded', () => {
     return tl;
   };
 
+  const played = new Set();
   const animate = (el, index) => {
+    if (played.has(el)) return;
+    played.add(el);
     const tl = build(el);
     gsap.delayedCall((index % 4) * 0.12, () => tl.play());
   };
 
-  if (!window.ScrollTrigger) {
+  if (!window.ScrollTrigger || window.matchMedia('(min-width: 992px)').matches) {
     visuals.forEach(animate);
     return;
   }
