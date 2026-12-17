@@ -406,7 +406,6 @@ document.addEventListener('DOMContentLoaded', () => {
       x: () => gsap.utils.random(-18, 18),
       y: () => gsap.utils.random(-14, 14),
       scale: 0,
-      opacity: 0,
       transformOrigin: '50% 50%',
       duration: 1.1,
       stagger: { amount: 0.7, from: 'random' }
@@ -425,7 +424,17 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   if (!window.ScrollTrigger || window.matchMedia('(min-width: 992px)').matches) {
-    visuals.forEach(animate);
+    const idle = (fn) => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 400 }) : setTimeout(fn, 60));
+    const queue = [...visuals];
+    const next = () => {
+      const el = queue.shift();
+      if (!el) return;
+      animate(el, visuals.indexOf(el));
+      idle(next);
+    };
+    const start = () => idle(next);
+    if (document.readyState === 'complete') start();
+    else window.addEventListener('load', start, { once: true });
     return;
   }
   visuals.forEach((el, index) => {
