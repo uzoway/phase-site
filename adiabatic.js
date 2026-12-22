@@ -186,10 +186,8 @@ function initHeroAnimation() {
   const STILL_FRAME = 690;
   const MIN_FPS = 24;
   const MIN_PIXEL_RATIO = 0.75;
-  const useVideo =
-    videoSrc &&
-    !prefersReducedMotion &&
-    window.matchMedia("(max-width: 991px)").matches;
+  const smallScreen = window.matchMedia("(max-width: 991px)");
+  const useVideo = videoSrc && !prefersReducedMotion && smallScreen.matches;
 
   let player = null;
   let playing = false;
@@ -298,6 +296,7 @@ function initHeroAnimation() {
     };
 
     video.addEventListener("error", replaceWithLottie);
+    smallScreen.addEventListener("change", replaceWithLottie, { once: true });
     video.src = videoSrc;
     host.replaceChildren(video);
     setPlayer({
