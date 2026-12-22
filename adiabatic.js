@@ -25,17 +25,14 @@ function initClipboardInteraction() {
   const emailString = "info@adiabatic.co";
   const textContact = "contact";
   const textCopied = "COPIED!";
+  const mobile = window.matchMedia("(max-width: 767px)");
 
   let resetDelay;
   let isCopied = false;
-  let isAnimating = false;
 
   const updateTextSmoothly = (newText) => {
-    if (button.textContent === newText || isAnimating) return;
-
-    isAnimating = true;
     gsap
-      .timeline({ onComplete: () => (isAnimating = false) })
+      .timeline()
       .to(button, {
         autoAlpha: 0,
         duration: 0.12,
@@ -45,95 +42,38 @@ function initClipboardInteraction() {
       .to(button, { autoAlpha: 1, duration: 0.15, ease: "power1.inOut" });
   };
 
-  const mm = gsap.matchMedia();
+  gsap.set(modal, { y: 15, autoAlpha: 0, display: "none" });
 
-  mm.add("(min-width: 768px)", () => {
-    gsap.set(modal, {
-      x: 0,
-      xPercent: 0,
-      left: "auto",
-      y: -15,
-      autoAlpha: 0,
-      display: "none",
-    });
+  button.addEventListener("click", () => {
+    if (isCopied) return;
 
-    const handleClick = () => {
-      if (isCopied) return;
+    navigator.clipboard.writeText(emailString).then(() => {
+      isCopied = true;
+      const swapText = mobile.matches;
+      if (swapText) updateTextSmoothly(textCopied);
 
-      navigator.clipboard.writeText(emailString).then(() => {
-        isCopied = true;
+      gsap.killTweensOf(modal);
+      gsap.to(modal, {
+        autoAlpha: 1,
+        display: "flex",
+        y: 0,
+        duration: 0.5,
+        ease: "power3.out",
+      });
 
-        gsap.killTweensOf(modal);
+      resetDelay?.kill();
+      resetDelay = gsap.delayedCall(2, () => {
+        isCopied = false;
+        if (swapText) updateTextSmoothly(textContact);
         gsap.to(modal, {
-          autoAlpha: 1,
-          display: "flex",
-          y: 0,
-          duration: 0.5,
-          ease: "power3.out",
-        });
-
-        resetDelay?.kill();
-        resetDelay = gsap.delayedCall(2, () => {
-          isCopied = false;
-          gsap.to(modal, {
-            autoAlpha: 0,
-            display: "none",
-            y: -10,
-            duration: 0.3,
-            ease: "power2.in",
-          });
+          autoAlpha: 0,
+          display: "none",
+          y: 10,
+          duration: 0.3,
+          ease: "power2.in",
         });
       });
-    };
-
-    button.addEventListener("click", handleClick);
-    return () => button.removeEventListener("click", handleClick);
-  });
-
-  mm.add("(max-width: 767px)", () => {
-    gsap.set(modal, {
-      x: "-50%",
-      xPercent: 0,
-      left: "50%",
-      right: "auto",
-      y: 15,
-      autoAlpha: 0,
-      display: "none",
     });
-
-    const handleClick = () => {
-      if (isCopied) return;
-
-      navigator.clipboard.writeText(emailString).then(() => {
-        isCopied = true;
-        updateTextSmoothly(textCopied);
-
-        gsap.killTweensOf(modal);
-        gsap.to(modal, {
-          autoAlpha: 1,
-          display: "flex",
-          y: 0,
-          duration: 0.5,
-          ease: "power3.out",
-        });
-
-        resetDelay?.kill();
-        resetDelay = gsap.delayedCall(2, () => {
-          isCopied = false;
-          updateTextSmoothly(textContact);
-          gsap.to(modal, {
-            autoAlpha: 0,
-            display: "none",
-            y: 10,
-            duration: 0.3,
-            ease: "power2.in",
-          });
-        });
-      });
-    };
-
-    button.addEventListener("click", handleClick);
-    return () => button.removeEventListener("click", handleClick);
   });
 }
 
@@ -794,484 +734,6 @@ function initVideoModal() {
   });
 }
 
-/* -- Hero maps -- */
-function initHeroMaps() {
-  const beforeRoot = document.querySelector('[data-hero-map="before"]');
-  const afterRoot = document.querySelector('[data-hero-map="after"]');
-  if (!beforeRoot || !afterRoot) return;
-
-  const beforeSrc = beforeRoot.getAttribute("data-hero-map-src");
-  const afterSrc = afterRoot.getAttribute("data-hero-map-src");
-  if (!beforeSrc || !afterSrc) {
-    console.error("[hero] Missing map src attributes");
-    return;
-  }
-
-  const breakpoint = window.matchMedia("(max-width: 767px)");
-  let mobile = breakpoint.matches;
-  const dpr = window.devicePixelRatio || 1;
-  const layout = { fit: "cover", align: [0.5, 0.5] };
-  const stillRender = { autoResize: true, devicePixelRatio: dpr };
-  const motionRender = () => ({
-    autoResize: true,
-    freezeOnOffscreen: false,
-    devicePixelRatio: mobile ? Math.min(dpr, 1.5) : dpr,
-  });
-
-  const WORKER_ID = "hero-maps";
-  const COMP = { width: 830, height: 600 };
-  const DOTS = {
-    1: [557, 287],
-    2: [746, 290],
-    3: [640, 350],
-    4: [209, 255],
-    5: [85, 276],
-  };
-  const DEFAULT_DOT = 4;
-  const HIT_RADIUS = 30;
-  const MOBILE_HIT_RADIUS = 45;
-  const PORTRAIT_RATIO = 0.95;
-  const isPortrait = () =>
-    mobile || afterRoot.clientWidth < afterRoot.clientHeight * PORTRAIT_RATIO;
-  let portrait = isPortrait();
-  const idsFor = () => ({
-    map: mobile ? "map_mobile" : "map",
-    ui: mobile ? "interactive_mobile" : "interactive",
-    after: portrait ? "after_m" : "after",
-  });
-  let ids = idsFor();
-
-  const state = {
-    preloaderDone: !document.documentElement.classList.contains("is-loading"),
-    created: false,
-    defaultOpened: false,
-    uiReady: false,
-    modalOpen: false,
-    touchTap: false,
-    pointer: null,
-  };
-  const intersecting = { before: false, after: false };
-  const seen = { before: false, after: false };
-  const started = { before: false, after: false };
-  const players = [];
-  let maps = null;
-  let files = null;
-  let generation = 0;
-
-  const makeCanvas = (layer) => {
-    const canvas = document.createElement("canvas");
-    canvas.setAttribute("data-hero-map-layer", layer);
-    canvas.setAttribute("aria-hidden", "true");
-    canvas.style.visibility = "hidden";
-    return canvas;
-  };
-
-  const makeCanvases = () => {
-    const set = {
-      beforeStill: makeCanvas("still"),
-      beforeBg: makeCanvas("bg"),
-      beforeUi: makeCanvas("ui"),
-      afterStill: makeCanvas("still"),
-      afterAnim: makeCanvas("anim"),
-    };
-    beforeRoot.prepend(set.beforeStill, set.beforeBg, set.beforeUi);
-    afterRoot.prepend(set.afterStill, set.afterAnim);
-    return set;
-  };
-  let canvases = makeCanvases();
-
-  const reveal = (...list) => {
-    requestAnimationFrame(() => {
-      list.forEach((canvas) => {
-        canvas.style.visibility = "";
-      });
-    });
-  };
-
-  const whenLoaded = (player) =>
-    new Promise((resolve, reject) => {
-      if (player.isLoaded) return resolve();
-      player.addEventListener("load", resolve, { once: true });
-      player.addEventListener("loadError", reject, { once: true });
-    });
-
-  const prepareStill = async (player, animationId, canvas) => {
-    await whenLoaded(player);
-    if (player.activeAnimationId !== animationId) {
-      await player.loadAnimation(animationId);
-    }
-    reveal(canvas);
-  };
-
-  const prepareMotion = async (player) => {
-    await whenLoaded(player);
-    await player.stateMachineStop();
-  };
-
-  const markerEnd = (player, name, fallback) => {
-    const marker = player.markers().find((m) => m.name === name);
-    if (!marker) return fallback;
-    return marker.end ?? marker.time + marker.duration;
-  };
-
-  const startMachine = async (player) => {
-    await player.stateMachineStart();
-    await player.play();
-  };
-
-  const fetchFile = (src) =>
-    fetch(src, { priority: "low" }).then((res) => {
-      if (!res.ok) throw new Error(`${res.status} ${src}`);
-      return res.arrayBuffer();
-    });
-
-  function create() {
-    if (state.created) return;
-    state.created = true;
-
-    files = Promise.all([
-      loadDotLottie(),
-      fetchFile(beforeSrc),
-      fetchFile(afterSrc),
-    ]);
-    build();
-  }
-
-  function build() {
-    const current = ++generation;
-    files
-      .then(([{ DotLottieWorker }, beforeData, afterData]) => {
-        if (current !== generation) return;
-        createPlayers(DotLottieWorker, beforeData, afterData, current);
-      })
-      .catch((err) => {
-        console.error("[hero] Maps failed to load:", err);
-      });
-  }
-
-  function rebuild() {
-    generation++;
-    players.splice(0).forEach(({ player }) => player.destroy());
-    Object.values(canvases).forEach((canvas) => canvas.remove());
-    canvases = makeCanvases();
-    maps = null;
-    state.uiReady = false;
-    state.defaultOpened = false;
-    started.before = false;
-    started.after = false;
-    build();
-  }
-
-  let rebuildTimer;
-  const checkLayout = () => {
-    clearTimeout(rebuildTimer);
-    rebuildTimer = setTimeout(() => {
-      const wasMobile = mobile;
-      const wasPortrait = portrait;
-      mobile = breakpoint.matches;
-      portrait = isPortrait();
-      if (mobile === wasMobile && portrait === wasPortrait) return;
-      ids = idsFor();
-      if (state.created) rebuild();
-    }, 200);
-  };
-  breakpoint.addEventListener("change", checkLayout);
-  new ResizeObserver(checkLayout).observe(afterRoot);
-
-  function makePlayer(DotLottieWorker, options) {
-    const { key, canvas, data, still, animationId, stateMachineId } = options;
-    const player = new DotLottieWorker({
-      canvas,
-      data: data.slice(0),
-      layout,
-      autoplay: false,
-      animationId,
-      stateMachineId,
-      workerId: WORKER_ID,
-      renderConfig: still ? stillRender : motionRender(),
-    });
-    players.push({ player, key, still, frozen: false });
-    return player;
-  }
-
-  function createPlayers(DotLottieWorker, beforeData, afterData, current) {
-    const beforeStill = makePlayer(DotLottieWorker, {
-      key: "before",
-      canvas: canvases.beforeStill,
-      data: beforeData,
-      still: true,
-      animationId: "map_bg",
-    });
-    const bg = makePlayer(DotLottieWorker, {
-      key: "before",
-      canvas: canvases.beforeBg,
-      data: beforeData,
-      animationId: ids.map,
-      stateMachineId: `${ids.map}_sm`,
-    });
-    const ui = makePlayer(DotLottieWorker, {
-      key: "before",
-      canvas: canvases.beforeUi,
-      data: beforeData,
-      animationId: ids.ui,
-      stateMachineId: `${ids.ui}_sm`,
-    });
-    const afterStill = makePlayer(DotLottieWorker, {
-      key: "after",
-      canvas: canvases.afterStill,
-      data: afterData,
-      still: true,
-      animationId: `${ids.after}_bg`,
-    });
-    const anim = makePlayer(DotLottieWorker, {
-      key: "after",
-      canvas: canvases.afterAnim,
-      data: afterData,
-      animationId: ids.after,
-      stateMachineId: `${ids.after}_sm`,
-    });
-
-    ui.addEventListener("stateMachineStateEntered", (e) => {
-      if (current !== generation) return;
-      if (e.state !== "idle" || state.uiReady) return;
-      state.uiReady = true;
-      openDefault();
-    });
-
-    Promise.all([
-      prepareStill(beforeStill, "map_bg", canvases.beforeStill),
-      prepareStill(afterStill, `${ids.after}_bg`, canvases.afterStill),
-      prepareMotion(bg),
-      prepareMotion(ui),
-      prepareMotion(anim),
-    ])
-      .then(() => {
-        if (current !== generation) return;
-        maps = {
-          bg,
-          ui,
-          anim,
-          beforeIntroEnd: markerEnd(bg, "intro", 560),
-          afterIntroEnd: markerEnd(anim, "intro", 253),
-        };
-        syncFreeze();
-        startMaps();
-      })
-      .catch((err) => {
-        if (current !== generation) return;
-        console.error("[hero] Maps failed to load:", err);
-      });
-  }
-
-  function startMaps() {
-    if (!maps || !state.preloaderDone) return;
-    if (seen.before && !started.before) {
-      started.before = true;
-      startBefore();
-    }
-    if (seen.after && !started.after) {
-      started.after = true;
-      startAfter();
-    }
-  }
-
-  async function startBefore() {
-    if (prefersReducedMotion) {
-      await maps.bg.setFrame(maps.beforeIntroEnd - 1);
-      await startMachine(maps.ui);
-      maps.ui.stateMachineSetBooleanInput("ready", true);
-    } else {
-      await Promise.all([startMachine(maps.bg), startMachine(maps.ui)]);
-    }
-    reveal(canvases.beforeBg, canvases.beforeUi);
-  }
-
-  async function startAfter() {
-    if (prefersReducedMotion) {
-      await maps.anim.setFrame(maps.afterIntroEnd - 1);
-    } else {
-      await startMachine(maps.anim);
-    }
-    reveal(canvases.afterAnim);
-  }
-
-  function syncFreeze() {
-    players.forEach((entry) => {
-      if (entry.still) return;
-      const frozen = state.modalOpen || !intersecting[entry.key];
-      if (frozen === entry.frozen) return;
-      entry.frozen = frozen;
-      if (frozen) {
-        entry.player.freeze();
-      } else {
-        entry.player.unfreeze();
-      }
-    });
-  }
-
-  function openDefault() {
-    if (state.defaultOpened) return;
-    state.defaultOpened = true;
-    const hovered = state.pointer && dotAt(...state.pointer, HIT_RADIUS);
-    if (!hovered) open(DEFAULT_DOT);
-  }
-
-  function open(n) {
-    [1, 2, 3, 4, 5].forEach((m) => {
-      maps.ui.stateMachineSetBooleanInput(`hover${m}`, m === n);
-    });
-  }
-
-  function dotAt(x, y, radius) {
-    let hit = 0;
-    let closest = radius;
-    Object.entries(DOTS).forEach(([n, [dotX, dotY]]) => {
-      const distance = Math.hypot(dotX - x, dotY - y);
-      if (distance <= closest) {
-        closest = distance;
-        hit = Number(n);
-      }
-    });
-    return hit;
-  }
-
-  function compPoint(e) {
-    const rect = canvases.beforeUi.getBoundingClientRect();
-    const scale = Math.max(rect.width / COMP.width, rect.height / COMP.height);
-    const offsetX = (rect.width - COMP.width * scale) / 2;
-    const offsetY = (rect.height - COMP.height * scale) / 2;
-    return {
-      x: (e.clientX - rect.left - offsetX) / scale,
-      y: (e.clientY - rect.top - offsetY) / scale,
-      scale,
-    };
-  }
-
-  beforeRoot.addEventListener("pointermove", (e) => {
-    if (e.pointerType !== "mouse") return;
-    const { x, y } = compPoint(e);
-    state.pointer = [x, y];
-  });
-  beforeRoot.addEventListener("pointerleave", () => {
-    state.pointer = null;
-  });
-
-  beforeRoot.addEventListener(
-    "pointerdown",
-    (e) => {
-      state.touchTap = e.pointerType !== "mouse";
-    },
-    true,
-  );
-
-  [
-    "pointerdown",
-    "pointerup",
-    "pointermove",
-    "pointerenter",
-    "pointerleave",
-    "pointerover",
-    "pointerout",
-  ].forEach((type) => {
-    beforeRoot.addEventListener(
-      type,
-      (e) => {
-        if (e.pointerType !== "mouse") e.stopPropagation();
-      },
-      true,
-    );
-  });
-
-  beforeRoot.addEventListener(
-    "click",
-    (e) => {
-      if (!state.touchTap) return;
-      e.stopPropagation();
-      if (!maps || !state.uiReady) return;
-      const { x, y, scale } = compPoint(e);
-      const radius = mobile
-        ? MOBILE_HIT_RADIUS
-        : HIT_RADIUS / Math.min(scale, 1);
-      open(dotAt(x, y, radius));
-    },
-    true,
-  );
-
-  const nearObserver = new IntersectionObserver(
-    (entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        create();
-        nearObserver.disconnect();
-      }
-    },
-    { rootMargin: "50% 0px" },
-  );
-  nearObserver.observe(beforeRoot);
-  nearObserver.observe(afterRoot);
-
-  const viewObserver = new IntersectionObserver(
-    (entries) => {
-      entries.forEach((entry) => {
-        const key = entry.target === beforeRoot ? "before" : "after";
-        intersecting[key] = entry.isIntersecting;
-        if (entry.intersectionRatio >= 0.35) seen[key] = true;
-      });
-      syncFreeze();
-      startMaps();
-    },
-    { threshold: [0, 0.35] },
-  );
-  viewObserver.observe(beforeRoot);
-  viewObserver.observe(afterRoot);
-
-  if (!state.preloaderDone) {
-    document.addEventListener(
-      "preloader:done",
-      () => {
-        state.preloaderDone = true;
-        startMaps();
-      },
-      { once: true },
-    );
-  }
-
-  document.addEventListener("videoModalState", (e) => {
-    state.modalOpen = Boolean(e.detail?.isOpen);
-    syncFreeze();
-  });
-}
-
-/* -- Hero title -- */
-function initHeroTitle() {
-  const title = document.querySelector(".hero_title");
-  if (!title) return;
-  const wrap = title.parentElement;
-
-  title.querySelectorAll("br").forEach((br) => br.before(" "));
-  title.querySelector(".hero_title-span")?.before(" ");
-
-  const ONE_LINE_RATIO = 0.7;
-  const desktop = window.matchMedia("(min-width: 992px)");
-  let lastWidth = 0;
-
-  const update = () => {
-    const width = wrap.clientWidth;
-    if (width === lastWidth) return;
-    lastWidth = width;
-    title.classList.add("is-one-line");
-    const fits =
-      desktop.matches &&
-      title.getBoundingClientRect().width <= width * ONE_LINE_RATIO;
-    title.classList.toggle("is-one-line", fits);
-  };
-
-  new ResizeObserver(update).observe(wrap);
-  document.fonts?.ready.then(() => {
-    lastWidth = 0;
-    update();
-  });
-}
-
 /* -- Current year -- */
 function initCurrentYear() {
   const year = String(new Date().getFullYear());
@@ -1302,7 +764,7 @@ function initFooterHeight() {
 
 /* -- Legal table of contents scroll offset -- */
 function initLegalTocOffset() {
-  const OFFSET_REM = 5.88;
+  const OFFSET_REM = 2.5;
   const tocLinks = document.querySelectorAll(
     '[data-legal="toc-wrap"] a[href^="#"]',
   );
@@ -1346,7 +808,5 @@ document.addEventListener("DOMContentLoaded", () => {
   initClipboardInteraction();
   initPreloader();
   initVideoModal();
-  initHeroMaps();
-  initHeroTitle();
   initLegalTocOffset();
 });
