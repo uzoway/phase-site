@@ -7,10 +7,13 @@ function loadDotLottie() {
   return dotLottiePromise;
 }
 
-const LOTTIE_RENDER = {
-  autoResize: true,
-  devicePixelRatio: window.devicePixelRatio || 1,
-};
+function createLottiePlayer(options) {
+  return loadDotLottie().then(({ DotLottie, DotLottieWorker }) => {
+    const canUseWorker =
+      "transferControlToOffscreen" in HTMLCanvasElement.prototype;
+    return canUseWorker ? new DotLottieWorker(options) : new DotLottie(options);
+  });
+}
 
 const prefersReducedMotion = window.matchMedia(
   "(prefers-reduced-motion: reduce)",
@@ -79,7 +82,8 @@ function initClipboardInteraction() {
 
 /* -- Preloader -- */
 function initPreloader() {
-  const MAX_DURATION = 6000;
+  const START_DEADLINE = 2500;
+  const EXIT_DEADLINE = 7500;
   const wrap = document.querySelector("[data-preloader-wrap]");
   const host = document.querySelector("[data-preloader-lottie]");
 
@@ -91,6 +95,7 @@ function initPreloader() {
   let animationComplete = false;
   let windowLoaded = document.readyState === "complete";
   let player = null;
+  let started = false;
 
   const tryExit = () => {
     if (!animationComplete || !windowLoaded || wrap.dataset.exited) return;
@@ -116,19 +121,27 @@ function initPreloader() {
   const canvas = document.createElement("canvas");
   host.appendChild(canvas);
 
-  loadDotLottie()
-    .then(({ DotLottieWorker }) => {
-      const isMobile = window.matchMedia("(max-width: 991px)").matches;
-      player = new DotLottieWorker({
-        workerId: "preloader",
-        canvas,
-        src: "https://cdn.prod.website-files.com/699d71efcffad5812bae11d5/6a3b99ed7c28d351bc014ecf_Loading%20Screen.json",
-        autoplay: true,
-        loop: false,
-        renderConfig: LOTTIE_RENDER,
-        layout: { fit: isMobile ? "cover" : "fit-height", align: [0.5, 0.5] },
-      });
+  const isMobile = window.matchMedia("(max-width: 991px)").matches;
 
+  createLottiePlayer({
+    workerId: "adiabatic",
+    canvas,
+    src: "https://cdn.prod.website-files.com/699d71efcffad5812bae11d5/6a3b99ed7c28d351bc014ecf_Loading%20Screen.json",
+    autoplay: true,
+    loop: false,
+    renderConfig: {
+      autoResize: true,
+      devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+    },
+    layout: { fit: isMobile ? "cover" : "fit-height", align: [0.5, 0.5] },
+  })
+    .then((created) => {
+      if (wrap.dataset.exited) {
+        created.destroy();
+        return;
+      }
+      player = created;
+      player.addEventListener("load", () => (started = true));
       player.addEventListener("complete", skipAnimation);
       player.addEventListener("loadError", skipAnimation);
     })
@@ -144,16 +157,183 @@ function initPreloader() {
     });
   }
 
-  setTimeout(() => {
+  const exitNow = () => {
     animationComplete = true;
     windowLoaded = true;
     tryExit();
-  }, MAX_DURATION);
+  };
+  const untilDeadline = (deadline) =>
+    Math.max(0, deadline - performance.now());
+
+  setTimeout(() => {
+    if (!started) exitNow();
+  }, untilDeadline(START_DEADLINE));
+  setTimeout(exitNow, untilDeadline(EXIT_DEADLINE));
 }
 
 function finishPreloader() {
   document.documentElement.classList.remove("is-loading");
   document.dispatchEvent(new CustomEvent("preloader:done"));
+}
+
+/* -- Hero animation -- */
+function initHeroAnimation() {
+  const host = document.querySelector("[data-hero-lottie]");
+  if (!host) return;
+
+  const lottieSrc = host.getAttribute("data-hero-lottie");
+  const videoSrc = host.getAttribute("data-hero-video");
+  const STILL_FRAME = 690;
+  const MIN_FPS = 24;
+  const MIN_PIXEL_RATIO = 0.75;
+  const useVideo =
+    videoSrc &&
+    !prefersReducedMotion &&
+    window.matchMedia("(max-width: 991px)").matches;
+
+  let player = null;
+  let playing = false;
+  let inView = false;
+  let modalOpen = false;
+  let preloaderDone =
+    !document.documentElement.classList.contains("is-loading");
+
+  const sync = () => {
+    if (!player || prefersReducedMotion) return;
+    const shouldPlay =
+      preloaderDone && inView && !modalOpen && !document.hidden;
+    if (shouldPlay === playing) return;
+    playing = shouldPlay;
+    if (playing) player.play();
+    else player.pause();
+  };
+
+  const setPlayer = (next) => {
+    player = next;
+    playing = false;
+    sync();
+  };
+
+  const showStill = (err) => {
+    console.error("[hero] Animation failed to load:", err);
+    host.replaceChildren();
+    host.classList.add("is-still");
+  };
+
+  const keepSmooth = (lottie, renderConfig) => {
+    let frames = 0;
+    let wasPlaying = false;
+    lottie.addEventListener("frame", () => frames++);
+
+    const timer = setInterval(() => {
+      const rate = frames;
+      frames = 0;
+      const steady = playing && wasPlaying;
+      wasPlaying = playing;
+      if (!steady || rate >= MIN_FPS) return;
+
+      renderConfig.devicePixelRatio = Math.max(
+        MIN_PIXEL_RATIO,
+        renderConfig.devicePixelRatio * 0.7,
+      );
+      lottie.setRenderConfig({ ...renderConfig });
+      lottie.resize();
+      wasPlaying = false;
+      if (renderConfig.devicePixelRatio === MIN_PIXEL_RATIO) clearInterval(timer);
+    }, 1000);
+  };
+
+  const mountLottie = async () => {
+    const response = await fetch(lottieSrc);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.arrayBuffer();
+    await whenPreloaderDone;
+
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("aria-hidden", "true");
+    host.replaceChildren(canvas);
+
+    const renderConfig = {
+      autoResize: true,
+      freezeOnOffscreen: false,
+      devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+    };
+    const lottie = await createLottiePlayer({
+      workerId: "adiabatic",
+      canvas,
+      data,
+      autoplay: false,
+      loop: true,
+      useFrameInterpolation: false,
+      renderConfig,
+      layout: { fit: "cover", align: [0.5, 0.5] },
+    });
+    lottie.addEventListener("load", () => {
+      if (prefersReducedMotion) lottie.setFrame(STILL_FRAME);
+      setPlayer(lottie);
+      if (!prefersReducedMotion) keepSmooth(lottie, renderConfig);
+    });
+    lottie.addEventListener("loadError", ({ error }) => showStill(error));
+  };
+
+  const mountVideo = () => {
+    const video = document.createElement("video");
+    video.muted = true;
+    video.loop = true;
+    video.playsInline = true;
+    video.preload = "auto";
+    video.disablePictureInPicture = true;
+    video.disableRemotePlayback = true;
+    video.setAttribute("muted", "");
+    video.setAttribute("playsinline", "");
+    video.setAttribute("aria-hidden", "true");
+    video.tabIndex = -1;
+
+    let replaced = false;
+    const replaceWithLottie = () => {
+      if (replaced) return;
+      replaced = true;
+      player = null;
+      mountLottie().catch(showStill);
+    };
+
+    video.addEventListener("error", replaceWithLottie);
+    video.src = videoSrc;
+    host.replaceChildren(video);
+    setPlayer({
+      play: () =>
+        video.play().catch((err) => {
+          if (err.name !== "AbortError") replaceWithLottie();
+        }),
+      pause: () => video.pause(),
+    });
+  };
+
+  const whenPreloaderDone = new Promise((resolve) => {
+    if (preloaderDone) resolve();
+    else document.addEventListener("preloader:done", resolve, { once: true });
+  });
+  whenPreloaderDone.then(() => {
+    preloaderDone = true;
+    sync();
+  });
+
+  const mount = () => {
+    if (useVideo) mountVideo();
+    else mountLottie().catch(showStill);
+  };
+  if (document.readyState === "complete") mount();
+  else window.addEventListener("load", mount, { once: true });
+
+  new IntersectionObserver(([entry]) => {
+    inView = entry.isIntersecting;
+    sync();
+  }).observe(host);
+  document.addEventListener("visibilitychange", sync);
+  document.addEventListener("videoModalState", (e) => {
+    modalOpen = e.detail.isOpen;
+    sync();
+  });
 }
 
 /* -- Video modal -- */
@@ -806,6 +986,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initCurrentYear();
   initFooterHeight();
   initClipboardInteraction();
+  initHeroAnimation();
   initPreloader();
   initVideoModal();
   initLegalTocOffset();
