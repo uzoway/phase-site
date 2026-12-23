@@ -113,7 +113,7 @@
 /* -- Powered by -- */
 .cky-consent-container [data-cky-tag="powered-by"],
 .cky-modal [data-cky-tag="detail-powered-by"] {
-  color: color-mix(in srgb, var(--_color---primary--navy-blue, #1a3a87) 60%, transparent) !important;
+  color: color-mix(in srgb, var(--_color---primary--navy-blue, #1a3a87) 80%, transparent) !important;
 }
 .cky-consent-container [data-cky-tag="powered-by"] > div,
 .cky-modal [data-cky-tag="detail-powered-by"] {
@@ -121,10 +121,11 @@
   font-size: .6875rem !important;
   letter-spacing: var(--_typography---component-medium--letter-spacing) !important;
   text-transform: uppercase;
+  opacity: 1 !important;
 }
 .cky-consent-container [data-cky-tag="powered-by"] > div { margin-top: .75rem !important; }
-.cky-consent-container [data-cky-tag="powered-by"] svg,
-.cky-modal [data-cky-tag="detail-powered-by"] svg { opacity: .6; }
+.cky-consent-container [data-cky-tag="powered-by"] svg { opacity: 1; }
+.cky-modal [data-cky-tag="detail-powered-by"] svg { opacity: .8; }
 
 /* -- Preference centre -- */
 .cky-overlay { background-color: color-mix(in srgb, var(--_color---primary--navy-blue, #1a3a87) 40%, transparent) !important; opacity: 1 !important; }
