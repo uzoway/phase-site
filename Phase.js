@@ -1825,21 +1825,18 @@ function initTeamModals() {
 
 function setupScrollMask(scrollEl) {
   const FADE_THRESHOLD = 4;
-  const mobileQuery = window.matchMedia("(max-width: 767px)");
 
   const update = () => {
-    if (!mobileQuery.matches) {
-      scrollEl.style.removeProperty("--mask-top");
-      scrollEl.style.removeProperty("--mask-bottom");
-      return;
-    }
-
     const { scrollTop, scrollHeight, clientHeight } = scrollEl;
     const distanceFromTop = scrollTop;
     const distanceFromBottom = scrollHeight - clientHeight - scrollTop;
 
-    const topMask = Math.min(1, distanceFromTop / FADE_THRESHOLD);
-    const bottomMask = Math.min(1, distanceFromBottom / FADE_THRESHOLD);
+    const topMask = gsap.utils.clamp(0, 1, distanceFromTop / FADE_THRESHOLD);
+    const bottomMask = gsap.utils.clamp(
+      0,
+      1,
+      distanceFromBottom / FADE_THRESHOLD,
+    );
 
     scrollEl.style.setProperty("--mask-top", topMask.toFixed(3));
     scrollEl.style.setProperty("--mask-bottom", bottomMask.toFixed(3));
@@ -1849,8 +1846,6 @@ function setupScrollMask(scrollEl) {
 
   const resizeObserver = new ResizeObserver(update);
   resizeObserver.observe(scrollEl);
-
-  mobileQuery.addEventListener("change", update);
 
   update();
 }
